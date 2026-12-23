@@ -1,0 +1,24 @@
+name: build-asi
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y mingw-w64
+      - run: |
+          git clone --depth 1 -b v1.90.9 https://github.com/ocornut/imgui
+          git clone --depth 1 -b v1.3.3 https://github.com/TsudaKageyu/minhook
+      - run: |
+          for f in minhook/src/*.c minhook/src/hde/hde32.c; do
+            i686-w64-mingw32-gcc -O2 -c "$f" -Iminhook/include -o "$(basename "$f" .c).o"
+          done
+          i686-w64-mingw32-g++ -O2 -shared -static -s -DIMGUI_IMPL_WIN32_DISABLE_GAMEPAD \
+            -Iimgui -Iimgui/backends -Iminhook/include \
+            lsfd_rp.cpp imgui/imgui.cpp imgui/imgui_draw.cpp imgui/imgui_tables.cpp imgui/imgui_widgets.cpp \
+            imgui/backends/imgui_impl_dx9.cpp imgui/backends/imgui_impl_win32.cpp *.o \
+            -o lsfd_rp.asi -ld3d9 -lgdi32 -luser32 -limm32 -ldwmapi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lsfd_rp
+          path: lsfd_rp.asi
