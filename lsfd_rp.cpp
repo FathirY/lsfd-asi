@@ -539,7 +539,11 @@ static void DrawMenu() {
     ImVec2 ds = io.DisplaySize;
     ImGui::SetNextWindowPos(ImVec2(ds.x / 2, ds.y / 2), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(ds.x < 840 ? ds.x - 20 : 820, ds.y < 560 ? ds.y - 20 : 540), ImGuiCond_FirstUseEver);
-    ImGui::Begin("LSFD  |  Panduan & Salin RP Cepat", &isOpen, ImGuiWindowFlags_NoCollapse);
+    // angka ini naik tiap menu digambar ulang (penanda untuk tes menu dobel)
+    static unsigned frame = 0;
+    char title[96];
+    snprintf(title, sizeof(title), "LSFD  |  Panduan & Salin RP Cepat  #%u###lsfd", ++frame);
+    ImGui::Begin(title, &isOpen, ImGuiWindowFlags_NoCollapse);
     {
         ImDrawList* h = ImGui::GetWindowDrawList();
         ImVec2 p = ImGui::GetCursorScreenPos();
@@ -652,6 +656,18 @@ static HRESULT WINAPI hkEndScene(IDirect3DDevice9* dev) {
         shownAt = GetTickCount();
         Log("EndScene jalan, menu siap");
     }
+    // hanya gambar ke layar utama, lewati EndScene untuk gambar di luar layar
+    IDirect3DSurface9 *target = NULL, *back = NULL;
+    dev->GetRenderTarget(0, &target);
+    dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back);
+    bool toScreen = target == back;
+    if (target) target->Release();
+    if (back) back->Release();
+    if (!toScreen) {
+        static bool logged = false;
+        if (!logged) { Log("EndScene di luar layar dilewati"); logged = true; }
+        return oEndScene(dev);
+    }
     PollKeys();
     UpdateCursor();
     static bool prevOpen = false;
@@ -663,7 +679,7 @@ static HRESULT WINAPI hkEndScene(IDirect3DDevice9* dev) {
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
         if (banner) {                      // pojok kiri atas
-            const char* txt = "LSFD ASI v12 aktif - tekan Alt+F atau ketik /lsfd";
+            const char* txt = "LSFD ASI v13 aktif - tekan Alt+F atau ketik /lsfd";
             ImVec2 ts = ImGui::CalcTextSize(txt);
             ImDrawList* f = ImGui::GetForegroundDrawList();
             f->AddRectFilled(ImVec2(6, 4), ImVec2(ts.x + 22, ts.y + 14), IM_COL32(150, 14, 18, 230), 6);
