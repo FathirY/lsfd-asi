@@ -1,0 +1,518 @@
+// lsfd_rp.asi - GTA SA 1.0 US + SA-MP (32-bit). Buka/tutup: /lsfd atau tombol INSERT
+#include <windows.h>
+#include <d3d9.h>
+#include <cstdio>
+#include <cstring>
+#include <cmath>
+#include "imgui.h"
+#include "imgui_impl_dx9.h"
+#include "imgui_impl_win32.h"
+#include "MinHook.h"
+
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
+
+enum Kind { H, N, R, V };
+struct Item { Kind k; const char* t; };
+struct Page { const char* title; const Item* items; int n; };
+
+static const Item P0[] = {
+  {H, "Petunjuk Umum & Keybinding"},
+  {N, "Gunakan 'show me' jika sendiri di unit, 'show us' jika berdua atau lebih. Akhiri kalimat dengan tanda titik (.)."},
+  {N, "/r = Radio Utama (1 arah) | /ar = Alternatif Radio (2 arah) | Symbol (=) Callsign | Symbol (_) Location"},
+  {H, "Basic Radio"},
+  {N, "Merespon medical call:"},
+  {R, "/r Metro, E-201, show me/us responding medical call."},
+  {N, "Melaporkan tiba di lokasi:"},
+  {R, "/r Metro, RA-201, show me/us on scene at [Lokasi]."},
+  {N, "Melaporkan mengantar korban ke rumah sakit:"},
+  {R, "/r Metro, RA-201, show me/us heading to nearest hospital for transporting injured person."},
+  {N, "Melaporkan kembali ke station:"},
+  {R, "/r Metro, RA-201, show me/us canceling and heading back to FS."},
+  {N, "Merequest additional unit:"},
+  {R, "/r Metro, E-201, send me/us for [Unit] on location [Lokasi]."},
+  {N, "Merespon request additional unit:"},
+  {R, "/r Metro, RA-201, show me/us heading to [Lokasi] for assisting [Unit]."},
+  {N, "Merespon fire structure:"},
+  {R, "/r Metro, E-201, show me/us responding Fire Structure and requesting additional unit to TAC-[Freq]."},
+  {N, "Merespon Department Request (setelah /d):"},
+  {R, "/r Metro, RA-201, show me/us heading to [Lokasi], Department Call."},
+  {H, "Advanced Radio - Detainee Suspect (Suspect PD Clear)"},
+  {N, "Step 1 (Radio Internal):"},
+  {R, "/r Metro, RA-201, shows reporting suspect is clear and requesting detainee unit."},
+  {N, "Step 2 (Department Radio):"},
+  {R, "/d Fire Metro to Police Dispatch."},
+  {R, "/d Our unit notify about your suspect is clear at CGH/FMC, requesting unit for booking."},
+  {H, "Advanced Radio - Pasien Bawa Barang Ilegal (Bukan Suspect PD)"},
+  {N, "Step 1 (Radio Internal):"},
+  {R, "/r Metro, RA-201, send me police unit to CGH. We have one injured person found in possession of a firearm."},
+  {N, "Step 2 (Department Radio):"},
+  {R, "/d Fire Metro to Police Dispatch."},
+  {R, "/d Requesting unit to CGH. Our unit encountered an injured person carrying a firearm."},
+  {H, "Responding Department Call (LSPD -> LSFD)"},
+  {V, "LSPD: Police Dispatch to Fire Metro"},
+  {R, "/d Fire Metro for Police Dispatch, go for."},
+  {V, "LSPD: Our unit notify about GSW person on Los Flores, please sending Rescue immedietly."},
+  {R, "/d Fire Metro, copy, our unit has been notified about your request, please standby for ETA 5 Minutes."},
+  {H, "Abbreviation & Terminology Singkat"},
+  {N, "ADW: Assault Deadly Weapon | ALS/BLS: Advanced/Basic Life Support | ASGH/CGH/FMC: Rumah Sakit | DOA: Dead On Arrival | GSW: Gun Shot Wound | MVA/TC: Kecelakaan Lalu Lintas | Sitrep: Situation Report"},
+  {N, "I: Medical Call | II: Structure Fire | III: Rubbish Fire | IV: Outside Fire | V: Traffic Collision / MVA"},
+};
+static const Item P1[] = {
+  {H, "1. Initial Prosedural (X-ABCDE)"},
+  {N, "ATURAN UTAMA: Jika ada PENDARAHAN/LUKA TERBUKA -> Tangani pendarahan dulu (X-ABCDE). Jika TIDAK ADA pendarahan -> Cek ABC dulu baru luka."},
+  {R, "/me memakai nitrile gloves pada kedua tangannya."},
+  {R, "/me melakukan inspeksi pada sekujur tubuh korban."},
+  {N, "Gunakan /inspect [ID] atau tekan H -> Inspect. Jika patah tulang, tanyakan terbuka/tertutup:"},
+  {R, "/do Apakah patah tulang korban terbuka atau tertutup?"},
+  {N, "Jika luka bakar, tanyakan tingkatannya (1, 2, atau 3):"},
+  {R, "/do Luka bakar korban berada di tingkat berapa? (Tingkat 1, 2, atau 3)"},
+  {N, "Jika di /health tidak spesifik:"},
+  {R, "/do Luka apa yang dialami oleh korban?"},
+  {H, "2. Prosedural Pendarahan (Luka Tembak / Sayat Dalam)"},
+  {N, "Luka Tembak Umum:"},
+  {R, "/me mengambil trauma dressing dan trauma scissor dari dalam medic bag."},
+  {R, "/me menggunting kain yang menutupi pendarahan korban dengan trauma scissor."},
+  {R, "/me membalutkan trauma dressing pada pendarahan korban."},
+  {N, "Khusus Daerah Groin (Selangkangan/Pinggul):"},
+  {R, "/me mengeluarkan combat ready clamp, trauma dressing, dan trauma scissor dari medic bag."},
+  {R, "/me merakit combat ready clamp dan memasangkannya pada pinggul korban."},
+  {R, "/me menggunting kain yang menutupi pendarahan korban dengan trauma scissor."},
+  {R, "/me membalutkan trauma dressing pada pendarahan korban."},
+  {H, "3. Pemeriksaan A.B.C (Airway, Breathing, Circulation)"},
+  {N, "A - Airway (Saluran Nafas):"},
+  {R, "/me mengambil flashlight dari dalam medic bag."},
+  {R, "/me memangku kepala korban di paha, membuka mulutnya sedikit dan menyenterinya."},
+  {R, "/do Apakah ada benda atau cairan yang menghalangi tenggorokan korban? Jika ada, berupa apa?"},
+  {V, "Jawaban Korban: Tidak. (Jika ada cairan/benda, lanjut ke step Abnormal Airway di bawah)"},
+  {N, "B & C - Breathing & Circulation (Oxymeter):"},
+  {R, "/me mengeluarkan Oxymeter dari dalam medic bag dan memasangkannya pada jari tangan kanan korban."},
+  {R, "/me melihat instrumen layar Oxymeter korban."},
+  {R, "/do Berapakah saturasi oksigen korban? (95-100% Normal)"},
+  {V, "Jawaban Korban: 95%"},
+  {R, "/do Berapakah denyut jantung korban? (60-100 BPM Normal)"},
+  {V, "Jawaban Korban: 60 BPM"},
+  {H, "4. Abnormal Airway (Jika Tenggorokan Tersumbat)"},
+  {N, "Jika Benda Cair (Manual Suction):"},
+  {R, "/me mengambil manual suction, memasukkan ujungnya ke dalam mulut korban."},
+  {R, "/me memompa tuasnya untuk menyedot cairan di mulut korban."},
+  {R, "/do Apakah jalan napas korban sudah bersih dari cairan sekarang?"},
+  {N, "Jika Benda Padat (Tweezer):"},
+  {R, "/me mengambil tweezer dari medic bag dan memasukkannya ke tenggorokan korban."},
+  {R, "/me mengangkat tweezer dari tenggorokan korban agar benda padat keluar."},
+  {R, "/do Apakah jalan napas korban sudah bersih sekarang?"},
+  {H, "5. Cardiac Arrest / Abnormal Breathing & Circulation"},
+  {N, "SpO2 85-95% -> Langsung pasang SFM (10 LPM). SpO2 < 85% atau BPM < 60 (belum 0) -> BVM dulu (15 LPM):"},
+  {R, "/me mengambil BVM dari dalam medic bag, menyambungkannya ke tabung oksigen dan memutar katup ke 15 LPM."},
+  {R, "/me memasangkan BVM pada mulut dan hidung pasien lalu meremas kantung BVM."},
+  {R, "/do Berapakah denyut jantung pasien setelah diberi BVM? (60-100 BPM Normal)"},
+  {V, "Jawaban Korban: 60 BPM"},
+  {R, "/do Berapakah saturasi oksigen pasien setelah diberi BVM? (95-100% Normal)"},
+  {V, "Jawaban Korban: 85% (Jika sudah > 85%, lanjut ganti ke SFM di bawah)"},
+  {R, "/me menarik selang SFM, memasangkannya pada tabung oksigen dan memutar katup ke 10 LPM."},
+  {R, "/me melepas BVM kemudian menggantinya dengan SFM pada wajah korban."},
+  {N, "Jika Denyut Jantung 0 BPM (Wajib CPR + BVM + AED, dilakukan > 1 FF, tidak memenuhi syarat PK):"},
+  {R, "/me meletakkan kedua tangannya di atas dada korban, memberikan penekanan CPR sebanyak 30 kali per menit."},
+  {R, "/me mengambil BVM dari medic bag, memasangkannya di mulut korban dan meremas kantung udara dua kali."},
+  {R, "/me mengeluarkan AED dari medic bag, membuka pakaian dada korban dan menempelkan kedua pad AED."},
+  {R, "/do AED mulai menganalisis irama jantung korban."},
+  {R, "/s Clear!"},
+  {R, "/me menekan tombol shock pada AED untuk memberikan kejutan listrik."},
+  {R, "/do Berapa denyut nadi dan saturasi oksigen korban setelah CPR, BVM, dan AED? (60-100 BPM / 95-100%)"},
+  {V, "Jawaban Korban: 60 BPM / 95% (Lanjut pasang SFM 10 LPM seperti di atas)"},
+  {H, "6. Penanganan Patah Tulang, Luka Bakar, Sayat & Memar"},
+  {N, "Patah Tulang Terbuka (Pasang Tourniquet dulu sebelum Spalk):"},
+  {R, "/me mengambil Tourniquet dari medic bag dan memasangnya di atas letak patah tulang terbuka."},
+  {R, "/me memutar tuas tourniquet hingga kencang, lalu menguncinya pada klip."},
+  {N, "Patah Tulang Lengan (Tertutup / Setelah Tourniquet):"},
+  {R, "/me mengambil spalk kit dan elastic bandage dari kompartemen RA."},
+  {R, "/me memposisikan spalk kit di bagian bawah dan atas lengan korban untuk mengunci sendi."},
+  {R, "/me membalutkan elastic bandage mengitari spalk dan lengan korban lalu menguncinya dengan pengait."},
+  {N, "Patah Tulang Kaki:"},
+  {R, "/me mengambil spalk kit dari RA, memposisikannya di bawah dan atas kaki korban untuk mengunci sendi."},
+  {N, "Luka Bakar Tingkat 1 & 2:"},
+  {R, "/me mengambil sebotol NaCl 0.9% dari medic bag dan mengguyurkannya perlahan ke luka bakar korban."},
+  {R, "/me menyeka kulit sekitar luka, memasang tulle dressing, lalu membalutnya dengan perban secara longgar."},
+  {N, "Luka Bakar Tingkat 3:"},
+  {R, "/me mengambil sebotol NaCl 0.9% dari medic bag dan mengguyurkannya perlahan ke luka bakar korban."},
+  {R, "/me memasang tulle dressing dengan balutan steril longgar, lalu menyelimuti korban dengan warmed blanket."},
+  {N, "Luka Terbuka / Tersayat:"},
+  {R, "/me mengambil steri-tip dari dalam medic bag, lalu memasangnya pada luka sayat korban."},
+  {N, "Luka Memar:"},
+  {R, "/me mengambil ice cool pad dari medic bag, melapisinya dengan kain dan meletakkannya di luka memar."},
+  {H, "7. Prosedural Korban Meninggal (Patient PK at Scene)"},
+  {N, "Syarat PK: Head 1 | Torso 5+ | Groin 2 | Kaki 10 (perkaki). Dilakukan jika korban > 2 di scene."},
+  {R, "/me melakukan inspeksi pada sekujur tubuh korban."},
+  {R, "/do Terlihat luka fatal yang memenuhi syarat kematian pada tubuh korban."},
+  {R, "/me menempelkan kedua jari tangan kanannya pada leher korban untuk merasakan pulsasi arteri carotis."},
+  {R, "/do Tidak terdapat vital signs (denyut nadi dan pernafasan 0)."},
+  {R, "/me mengambil penlight dari dalam medic bag dan mengamati refleks pupil korban."},
+  {R, "/do Refleks pupil telah hilang."},
+};
+static const Item P2[] = {
+  {H, "1. C.A.B ALS Prosedural (Urut: Sterilisasi -> Pasang -> Cek)"},
+  {N, "Opsi A - Menggunakan Oxymeter:"},
+  {R, "/me mengeluarkan Oxymeter bersama alcohol swab dari dalam medic bag."},
+  {R, "/me menyobek alcohol swab dan mengusapkannya pada jari tangan kanan korban agar steril."},
+  {R, "/me memasangkan Oxymeter pada jari tangan kanan korban dan melihat layarnya."},
+  {R, "/do Berapakah denyut jantung korban? (60-100 BPM Normal)"},
+  {V, "Jawaban Korban: 60 BPM"},
+  {R, "/do Berapakah saturasi oksigen korban? (97-100% Normal)"},
+  {V, "Jawaban Korban: 97%"},
+  {N, "Opsi B - Menggunakan Elektrokardiogram (ECG):"},
+  {R, "/me mengeluarkan mesin ECG bersama alcohol swab dari dalam medic bag."},
+  {R, "/me menyobek alcohol swab dan mengusapkannya pada dada korban agar steril."},
+  {R, "/me menarik 12 kabel ECG dan memasangkannya pada beberapa titik di dada korban."},
+  {R, "/me melihat instrumen grafik pada layar mesin ECG."},
+  {R, "/do Berapakah denyut jantung dan saturasi oksigen korban pada layar ECG? (60-100 BPM / 97-100%)"},
+  {V, "Jawaban Korban: 60 BPM / 97%"},
+  {N, "Pemeriksaan Airway (Flashlight):"},
+  {R, "/me mengambil flashlight dari medic bag, memangku kepala korban, dan menyenteri mulutnya."},
+  {R, "/do Apakah ada benda atau cairan yang menghalangi tenggorokan korban?"},
+  {V, "Jawaban Korban: Tidak."},
+  {H, "2. Cardiac Arrest ALS (CPR -> BVM -> AED -> EpiPen/Epinephrine)"},
+  {N, "Step 1 - CPR & BVM (Jika detak jantung < 10 BPM):"},
+  {R, "/me mengambil BVM dari dalam medic bag, kemudian memasangkannya di mulut dan hidung korban."},
+  {R, "/me meletakkan kedua tangannya di atas dada korban, memberikan penekanan CPR sebanyak 30 kali per menit."},
+  {R, "/me meremas dua kali kantung udara pada BVM untuk menyalurkan oksigen."},
+  {N, "Step 2 - Defibrillator (AED):"},
+  {R, "/me mengeluarkan AED dari dalam medic bag dan menyalakan mesinnya."},
+  {R, "/me membuka pakaian dada korban dan menempelkan kedua pad AED di dada korban."},
+  {R, "/do AED mulai menganalisis irama jantung korban."},
+  {R, "/s Clear!"},
+  {R, "/me menekan tombol shock pada AED untuk memberikan kejutan listrik."},
+  {N, "Step 3A - Penetrasi Cepat via EpiPen (Intramuscular):"},
+  {R, "/me mengeluarkan EpiPen bersama alcohol swab dari dalam medic bag."},
+  {R, "/me menyobek alcohol swab dan mengusapkannya di lengan korban agar steril."},
+  {R, "/me menyuntikkan EpiPen pada lengan korban dengan sudut 90 derajat."},
+  {R, "/do EpiPen disuntikkan sebagai perangsang jantung korban."},
+  {N, "Step 3B - Penetrasi via Epinephrine Intravena (IV):"},
+  {R, "/me mengambil tourniquet, IV needle, dan threeway dari dalam medic bag."},
+  {R, "/me memasangkan tourniquet pada lengan korban, meraba tangan korban dan mencari pembuluh vena."},
+  {R, "/me menusukkan IV needle pada vena pasien dan merekatkannya dengan medical tape."},
+  {R, "/me mencabut safety device, melepas tourniquet, lalu memasangkan threeway pada IV needle."},
+  {R, "/me mengambil ampul epinephrine dan syringe, mematahkan kepala ampul dan menyedot cairannya."},
+  {R, "/me menginjeksikan cairan epinephrine dari syringe ke dalam katup threeway."},
+  {R, "/do Epinephrine masuk ke aliran vena sebagai perangsang jantung."},
+  {N, "Step 4 - Re-evaluasi:"},
+  {R, "/me melihat kembali instrumen pada layar ECG/Oxymeter."},
+  {R, "/do Berapakah denyut jantung korban sekarang? (60-100 BPM Normal)"},
+  {V, "Jawaban Korban: 70 BPM (Jika belum normal, ulangi siklus CPR + AED + Epinephrine sekali lagi)"},
+  {H, "3. Prosedur Pemasangan Infus (Intravena / IV)"},
+  {R, "/me mengambil tourniquet, IV needle, dan threeway dari dalam medic bag."},
+  {R, "/me memasangkan tourniquet pada lengan korban lalu meraba pembuluh vena."},
+  {R, "/me menusukkan IV needle pada vena pasien dan merekatkannya dengan medical tape."},
+  {R, "/me mencabut safety device, melepas tourniquet, dan memasangkan threeway pada IV needle."},
+  {R, "/me menyambungkan selang cairan infus (Lactated Ringers / NaCl) ke katup threeway."},
+  {H, "4. Prosedur Suntik Intramuscular (Ibuprofen)"},
+  {R, "/me mengambil syringe, ampul Ibuprofen, dan alcohol swab dari dalam medic bag."},
+  {R, "/me menyobek alcohol swab dan mengusapkannya pada lengan korban agar steril."},
+  {R, "/me mematahkan kepala ampul lalu menyedot cairan Ibuprofen menggunakan syringe."},
+  {R, "/me menyuntikkan syringe berisi Ibuprofen pada lengan korban dengan sudut 90 derajat."},
+};
+static const Item P3[] = {
+  {H, "1. Tiba di Rumah Sakit"},
+  {R, "/me membuka pintu belakang RA, kemudian mengeluarkan [Nama] dari dalam RA."},
+  {R, "/do Doctor dan tim trauma membawa korban ke dalam rumah sakit untuk dioperasi."},
+  {N, "Gunakan /drag [ID] bawa ke ruang operasi, lalu baringkan korban ke atas kasur operasi."},
+  {H, "2. Roleplay Operasi (Luka Tembak, Patah Tulang, Luka Bakar)"},
+  {R, "/do Dokter dan tim trauma melakukan anestesi pada [Nama]."},
+  {N, "CMD: /surgery [ID] -> Body -> Sleep Injection (Wajib bawa Syringe dari locker FD)."},
+  {R, "/do Dokter dan tim trauma membuka luka [Nama] dan memulai tindakan operasi."},
+  {N, "CMD: /surgery [ID] -> Klik semua bagian luka -> Fix -> Confirm sampai semua berubah jadi NONE."},
+  {N, "Jika ada Bruises / Luka Memar:"},
+  {R, "/do Dokter dan tim trauma memberikan perawatan lebih terhadap luka memar [Nama]."},
+  {N, "Jika ada Luka Ringan lainnya:"},
+  {R, "/do Dokter dan tim trauma memberikan perawatan lebih terhadap luka ringan yang dialami [Nama]."},
+  {H, "3. Setelah Operasi - Cek ID Card (Untuk IR)"},
+  {R, "/do Tim mencari idcard milik [Nama], dimanakah idcard berada?"},
+  {N, "Gunakan /frisk [ID] lalu SS ID Card untuk keperluan Incident Report (IR)."},
+  {V, "Jawaban Korban: /do Di saku."},
+  {R, "/do Tim trauma mengambil idcard [Nama] untuk diperiksa."},
+  {H, "4. Setelah Operasi - Reviving (Jika Selamat)"},
+  {R, "/do Operasi berlalu sangat lama, apakah [Nama] selamat?"},
+  {R, "/do Selamat."},
+  {R, "/do [Nama] telah lama beristirahat, [Nama] dapat bangun dari tempat tidurnya."},
+  {N, "PENTING: Jika pasien suspect PD atau bawa barang ilegal, JANGAN revive dulu sebelum LSPD tiba!"},
+  {H, "5. Suspect Bawa Dufflebag / Barang Ilegal"},
+  {R, "/do Security Team datang dan memeriksa dufflebag pasien."},
+  {N, "Jika ada barang ilegal & ada PD on duty -> Radiokan (/r & /d). Jika TIDAK ADA PD on duty -> RP NPC Polisi:"},
+  {R, "/do Police unit tiba di rumah sakit."},
+  {R, "/do Police unit kemudian membawa [Nama] yang telah tersadar untuk diproses lebih lanjut."},
+  {H, "6. Suspect PK di Rumah Sakit & Coroner Procedural"},
+  {N, "Syarat PK (Tanpa penjumlahan): Head 1 | Torso 5+ | Groin 2 | Kaki 10 (perkaki)."},
+  {R, "/do Tidak selamat ketika operasi selesai."},
+  {R, "/do Doctor dan tim trauma mengambil body bag dari ruang ER."},
+  {R, "/do Doctor dan tim trauma membungkus jenazah [Nama] dengan body bag."},
+  {R, "/do Doctor dan tim trauma membawa tubuh [Nama] menuju unit Coroner Rumah Sakit."},
+  {H, "7. Additional RA Unit NPC (Saat Kekurangan Unit Medis)"},
+  {R, "/r Metro from [Callsign], send me additional one RA unit at [Lokasi]."},
+  {R, "/do Nampak RA unit tambahan telah tiba di lokasi kemudian membawa [Nama] menuju rumah sakit terdekat."},
+};
+static const Item P4[] = {
+  {H, "1. Memindahkan Korban ke Stretcher (Gunakan /fobject, hindari /ado)"},
+  {R, "/me menarik stretcher dari dalam RA unit."},
+  {R, "/me mengambil spine board dari dalam RA unit."},
+  {R, "/me memiringkan sedikit tubuh korban untuk menyisipkan spine board di bawah tubuh korban."},
+  {R, "/me memasangkan sabuk pengaman spine board pada tubuh korban."},
+  {R, "/me menurunkan stretcher ke posisi rendah sejajar dengan spine board."},
+  {R, "Siap ya... satu, dua, tiga, angkat pelan-pelan..."},
+  {R, "/me mengangkat spine board lalu memindahkannya ke atas stretcher."},
+  {R, "/me memasang sabuk pengaman di dada, pinggang, dan paha korban."},
+  {N, "Tambahan jika korban patah tulang kaki:"},
+  {R, "/me mengikatkan kaki korban pada stretcher dan memastikan ikatan tidak terlalu kencang."},
+  {R, "/me menaikkan ketinggian stretcher kemudian memasukkannya ke dalam RA unit."},
+  {H, "2. Engine Operator - Membuka Selang (Hose)"},
+  {R, "/me menurunkan Hose dari kompartemen Engine agar selang bermekaran."},
+  {R, "/me mengambil Hose dari atas kompartemen Engine and memasangkannya pada kontrol panel."},
+  {R, "/me mengambil Nozzle dan memasangkannya pada ujung Hose."},
+  {R, "/me mengatur tekanan air pada kontrol panel dan memegang ujung Hose."},
+  {R, "/me menekan tuas Nozzle dan mengarahkannya pada api."},
+  {H, "3. Engine Operator - Menyambung ke Hydrant"},
+  {R, "/me menurunkan selang dari atas unit lalu melemparnya agar selang bermekaran."},
+  {R, "/me membawa ujung selang ke arah Hydrant."},
+  {R, "/ado SELANG."},
+  {R, "/me mengambil Wrench dari dalam Turnout Gear."},
+  {R, "/me membuka kunci Hydrant satu persatu dengan menggunakan Wrench."},
+  {R, "/me menyambungkan salah satu ujung selang ke Hydrant."},
+  {R, "/ado SELANG TERHUBUNG KE HYDRANT."},
+  {H, "4. Truck Operator - Mengoperasikan Aerial Ladder"},
+  {N, "CMD: /fobject spawn (tangga besar page 6) | /fobject edit | /fobject destroy"},
+  {R, "/me membuka kunci aerial ladder."},
+  {R, "/me mengendalikan tuas aerial ladder dan mengarahkannya pada posisi yang pas."},
+  {R, "/me mengunci kembali kunci aerial ladder."},
+};
+static const Item P5[] = {
+  {H, "1. Persiapan & Perlengkapan (CMD: /uniform)"},
+  {R, "/r Metro, [Callsign], show us responding fire structure and requesting unit to TAC-[Freq]."},
+  {R, "/me memakai turnout gear."},
+  {R, "/me mengambil masker SCBA dan tabung SCBA lalu memakainya."},
+  {H, "2. Incident Commander (IC) - Radio & NPC Arson"},
+  {N, "Meminta LSPD mengamankan perimeter:"},
+  {R, "/r Metro, Incident Command, requesting PD assistance, we have civilians breaching the perimeter."},
+  {R, "/d Fire Metro to Police Dispatch."},
+  {R, "/d We have an active structure fire at [Lokasi], requesting units for perimeter security."},
+  {N, "Memanggil & RP NPC Arson setelah api padam:"},
+  {R, "/r Metro, Incident Command, fire mostly knocked down. Request Arson Unit to [Lokasi] for cause and origin."},
+  {R, "/do Arson Team tiba di lokasi kebakaran dan segera memulai penyelidikan penyebab dan asal api."},
+  {H, "3. Interior Fire Attack - Door Control & TIC"},
+  {N, "Door Control (Nozzleman):"},
+  {R, "/me meletakkan punggung tangan di ganggang pintu untuk mengecek suhu."},
+  {R, "/do Ganggang pintu terasa panas."},
+  {R, "/me meletakkan nozzle di lantai mengarah ke celah bawah pintu lalu mengganti mode ke Fog Stream."},
+  {R, "/me menekan tuas Nozzle perlahan untuk mendinginkan ruangan."},
+  {N, "Membuka Pintu Terkunci (Backupman):"},
+  {R, "/me berdiri di sebelah pintu dan mencongkelnya menggunakan Crowbar."},
+  {R, "/do Pintu berhasil dibuka."},
+  {N, "Mencari Korban dengan Thermal Imaging Camera (TIC):"},
+  {R, "/me mengarahkan Thermal Imaging Camera (TIC) ke arah kobaran api."},
+  {R, "/do Nampak siluet kecil di layar TIC yang menandakan keberadaan korban."},
+  {H, "4. Interior Fire Attack - Membersihkan Halangan"},
+  {R, "/me mengarahkan Nozzle ke arah objek yang terbakar untuk memadamkannya."},
+  {R, "/me menyalakan Chainsaw kemudian mulai memotong objek besar yang menghalangi jalan."},
+  {R, "/do Objek berhasil dipotong."},
+  {R, "/me memindahkan potongan objek agar tidak menghalangi jalan."},
+  {H, "5. Interior Fire Attack - Cek Nadi & Nafas Korban"},
+  {R, "/me meletakkan dua jari tangan pada carotid artery korban kemudian menghitung denyut nadinya."},
+  {R, "/do Berapakah denyut nadi korban? (60-100 BPM Normal)"},
+  {R, "/me mendekatkan telinga pada mulut korban dan menghitung jumlah pernafasannya."},
+  {R, "/do Berapakah jumlah pernafasan korban? (12-20 LPM Normal)"},
+  {H, "6. Tactical Ventilation (Truck Company)"},
+  {N, "Vertical Ventilation (Melubangi Atap):"},
+  {R, "/me membawa Chainsaw dan mulai menaiki atap bangunan dengan hati-hati."},
+  {R, "/me menyalakan Chainsaw dan memotong bagian atap untuk membuat lubang ventilasi."},
+  {R, "/me mendorong potongan atap keluar dan nampak asap langsung keluar deras dari lubang ventilasi."},
+  {N, "Horizontal Ventilation (Memecahkan Jendela Lantai 1):"},
+  {R, "/me mengambil alat Halligan dan bergerak menuju jendela samping gedung."},
+  {R, "/me mengayunkan Halligan tool dan memecahkan kaca jendela dengan kuat."},
+  {R, "/me membersihkan sisa kaca di bingkai jendela dengan hati-hati untuk membuka jalur ventilasi."},
+  {N, "Horizontal Ventilation (Lantai 2 via Ground / Aerial Ladder):"},
+  {R, "/me menurunkan tangga portabel dari unit dan menyandarkannya tepat di bawah jendela lantai dua."},
+  {R, "/me memanjat tangga sambil membawa Halligan, lalu menghancurkan kaca jendela dan membersihkan sisanya."},
+};
+static const Item P6[] = {
+  {N, "Merespon panggilan Motor Vehicle Accident:"},
+  {R, "/r Metro, UNIT-, show me/us heading to LOKASI, MVA, requesting TAC-25."},
+  {N, "Merespon panggilan Motor Vehicle Accident:"},
+  {R, "/r Metro, UNIT-, show me/us responding Motor Vehicle Accident."},
+  {H, "Basic Steps:"},
+  {R, "/me mengambil Turn Out Gear dan perlengkapan SCBA kemudian memakainya."},
+  {R, "/me mengambil Fire Extinguiser berjeniskan Dry Chemical Powder dari dalam kompartemen unit dan membuka kunci nozlenya."},
+  {R, "/me menurunkan Hose dari kompartmen Engine agar selang bermekaran."},
+  {R, "/me memasangkan Hose pada kontrol panel."},
+  {R, "/me mengambil Nozzle dan memasangkannya pada ujung Hose."},
+  {R, "/me mengatur tekanan air pada kontrol panel dan memegang ujung Hose."},
+  {R, "/me menekan Hose dan mengarahkannya pada api."},
+  {R, "/me membereskan semua peralatan ke dalam kompartemen."},
+  {R, "/me melepas Turn Out Gear dan perlengkapan SCBA."},
+};
+static const Item P7[] = {
+  {R, "/factionphone"},
+  {R, "[LSFD] Found someone who needs help? Call 9-1-1. \"Serving with Courage, Integrity, and Pride\""},
+  {R, "[LSFD] Menemukan seseorang yang butuh pertolongan? Call 9-1-1. \"Serving with Courage, Integrity, and Pride\""},
+};
+static const Page PAGES[] = {
+  {"1. Radio Procedure", P0, (int)(sizeof(P0)/sizeof(Item))},
+  {"2. Basic Life Support (BLS)", P1, (int)(sizeof(P1)/sizeof(Item))},
+  {"3. Advanced Life Support (ALS)", P2, (int)(sizeof(P2)/sizeof(Item))},
+  {"4. Operasi Injured & NPC", P3, (int)(sizeof(P3)/sizeof(Item))},
+  {"5. Stretcher & Operator", P4, (int)(sizeof(P4)/sizeof(Item))},
+  {"6. Fire Rescue Guide", P5, (int)(sizeof(P5)/sizeof(Item))},
+  {"7. Fire Rescue MVA", P6, (int)(sizeof(P6)/sizeof(Item))},
+  {"8. Faction Advertisement", P7, (int)(sizeof(P7)/sizeof(Item))},
+};
+static const int NPAGES = sizeof(PAGES)/sizeof(Page);
+
+typedef HRESULT (WINAPI *EndScene_t)(IDirect3DDevice9*);
+typedef HRESULT (WINAPI *Reset_t)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*);
+typedef BOOL (WINAPI *SetCursorPos_t)(int, int);
+static EndScene_t oEndScene;
+static Reset_t oReset;
+static SetCursorPos_t oSetCursorPos;
+static WNDPROC oWndProc;
+static bool isOpen = false, isInit = false;
+static int page = 0, copied = -1;
+
+static void DrawMenu() {
+    ImGuiIO& io = ImGui::GetIO();
+    static bool drag = false, moved = false;
+    static ImVec2 start, last;
+    ImVec2 ds = io.DisplaySize;
+    ImGui::SetNextWindowPos(ImVec2(ds.x / 2, ds.y / 2), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(ds.x < 780 ? ds.x - 20 : 760, ds.y < 540 ? ds.y - 20 : 520), ImGuiCond_FirstUseEver);
+    ImGui::Begin("LSFD - Panduan & Salin RP Cepat", &isOpen);
+
+    float tabH = ImGui::GetFrameHeight() + ImGui::GetStyle().ScrollbarSize;
+    ImGui::BeginChild("tabs", ImVec2(0, tabH), false, ImGuiWindowFlags_HorizontalScrollbar);
+    for (int i = 0; i < NPAGES; i++) {
+        if (i) ImGui::SameLine();
+        bool act = i == page;
+        ImGui::PushStyleColor(ImGuiCol_Button, act ? ImVec4(0.8f, 0.2f, 0.2f, 1) : ImVec4(0.22f, 0.24f, 0.28f, 1));
+        if (ImGui::Button(PAGES[i].title)) { page = i; copied = -1; }
+        ImGui::PopStyleColor();
+    }
+    ImGui::EndChild();
+    ImGui::Separator();
+    if (copied >= 0) ImGui::TextColored(ImVec4(0.2f, 1, 0.4f, 1), "[Tersalin ke Clipboard!]");
+
+    ImGui::BeginChild("isi", ImVec2(0, -34), true);
+    // geser dengan jari untuk scroll
+    if (ImGui::IsMouseClicked(0)) {
+        float right = ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - ImGui::GetStyle().ScrollbarSize;
+        drag = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && io.MousePos.x < right;
+        moved = false;
+        start = last = io.MousePos;
+    }
+    bool wasMoved = moved;
+    if (drag) {
+        if (ImGui::IsMouseDown(0)) {
+            if (fabsf(io.MousePos.y - start.y) > 10 || fabsf(io.MousePos.x - start.x) > 10) moved = true;
+            if (moved) { ImGui::SetScrollY(ImGui::GetScrollY() - (io.MousePos.y - last.y)); last = io.MousePos; }
+            wasMoved = moved;
+        } else drag = false;
+    }
+
+    float width = ImGui::GetContentRegionAvail().x;
+    const float btn = 62;
+    for (int i = 0; i < PAGES[page].n; i++) {
+        const Item& it = PAGES[page].items[i];
+        ImGui::PushID(page * 1000 + i);
+        if (it.k == H) {
+            ImGui::Spacing();
+            ImGui::TextColored(ImVec4(0.35f, 0.8f, 1, 1), "%s", it.t);
+            ImGui::Separator();
+        } else if (it.k == R) {
+            ImGui::BeginGroup();
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width - btn - 14);
+            if (copied == i) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.3f, 1, 0.5f, 1));
+            ImGui::TextUnformatted(it.t);
+            if (copied == i) ImGui::PopStyleColor();
+            ImGui::PopTextWrapPos();
+            ImGui::EndGroup();
+            ImGui::SameLine(width - btn);
+            if (ImGui::Button("Salin", ImVec2(btn, 22)) && !wasMoved) { ImGui::SetClipboardText(it.t); copied = i; }
+        } else {
+            ImGui::PushStyleColor(ImGuiCol_Text, it.k == V ? ImVec4(1, 0.65f, 0.35f, 1) : ImVec4(0.75f, 0.78f, 0.82f, 1));
+            ImGui::TextWrapped("%s %s", it.k == V ? "  >" : "-", it.t);
+            ImGui::PopStyleColor();
+        }
+        ImGui::Spacing();
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    if (ImGui::Button("Tutup (ketik /lsfd untuk buka lagi)", ImVec2(-1, 26))) isOpen = false;
+    ImGui::End();
+}
+
+static LRESULT CALLBACK hkWndProc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
+    // deteksi ketikan "/lsfd" lalu Enter
+    static char buf[6] = {0};
+    if (m == WM_CHAR && wp >= 32 && wp < 127) { memmove(buf, buf + 1, 4); buf[4] = (char)wp; }
+    if (m == WM_KEYDOWN && wp == VK_RETURN) {
+        if (_stricmp(buf, "/lsfd") == 0) isOpen = !isOpen;
+        memset(buf, 0, sizeof(buf));
+    }
+    if (m == WM_KEYDOWN && wp == VK_INSERT && !(lp & (1 << 30))) isOpen = !isOpen;
+    if (isOpen) {
+        ImGui_ImplWin32_WndProcHandler(w, m, wp, lp);
+        if (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST) return 0;
+    }
+    return CallWindowProcA(oWndProc, w, m, wp, lp);
+}
+
+static BOOL WINAPI hkSetCursorPos(int x, int y) {
+    return isOpen ? TRUE : oSetCursorPos(x, y);
+}
+
+static HRESULT WINAPI hkEndScene(IDirect3DDevice9* dev) {
+    if (!isInit) {
+        D3DDEVICE_CREATION_PARAMETERS cp;
+        if (FAILED(dev->GetCreationParameters(&cp))) return oEndScene(dev);
+        ImGui::CreateContext();
+        ImGui::GetIO().IniFilename = NULL;
+        ImGui::GetIO().ConfigWindowsMoveFromTitleBarOnly = true;
+        ImGui::StyleColorsDark();
+        ImGui_ImplWin32_Init(cp.hFocusWindow);
+        ImGui_ImplDX9_Init(dev);
+        oWndProc = (WNDPROC)SetWindowLongA(cp.hFocusWindow, GWL_WNDPROC, (LONG)hkWndProc);
+        isInit = true;
+    }
+    if (isOpen) {
+        ImGui::GetIO().MouseDrawCursor = true;
+        ImGui_ImplDX9_NewFrame();
+        ImGui_ImplWin32_NewFrame();
+        ImGui::NewFrame();
+        DrawMenu();
+        ImGui::EndFrame();
+        ImGui::Render();
+        ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
+    }
+    return oEndScene(dev);
+}
+
+static HRESULT WINAPI hkReset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* pp) {
+    if (isInit) ImGui_ImplDX9_InvalidateDeviceObjects();
+    return oReset(dev, pp);
+}
+
+static DWORD WINAPI Start(LPVOID) {
+    // 0xC97C28 = pointer device D3D9 di gta_sa.exe 1.0 US
+    IDirect3DDevice9** pDev = (IDirect3DDevice9**)0xC97C28;
+    while (!GetModuleHandleA("samp.dll") || !*pDev) Sleep(200);
+    Sleep(5000);
+    void** vt = *(void***)(*pDev);
+    if (MH_Initialize() != MH_OK) return 0;
+    MH_CreateHook(vt[42], (void*)hkEndScene, (void**)&oEndScene);
+    MH_CreateHook(vt[16], (void*)hkReset, (void**)&oReset);
+    MH_CreateHook((void*)GetProcAddress(GetModuleHandleA("user32.dll"), "SetCursorPos"),
+                  (void*)hkSetCursorPos, (void**)&oSetCursorPos);
+    MH_EnableHook(MH_ALL_HOOKS);
+    return 0;
+}
+
+BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(h);
+        CloseHandle(CreateThread(NULL, 0, Start, NULL, 0, NULL));
+    }
+    return TRUE;
+}
