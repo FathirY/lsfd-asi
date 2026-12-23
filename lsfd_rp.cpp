@@ -3,6 +3,7 @@
 #include <d3d9.h>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include <cmath>
 #include "imgui.h"
 #include "imgui_impl_dx9.h"
@@ -375,11 +376,19 @@ static int page = 0, copied = -1;
 static DWORD shownAt = 0;
 
 static void Log(const char* msg) {
-    FILE* f = fopen("lsfd_log.txt", "a");
-    if (f) { fprintf(f, "%s\n", msg); fclose(f); }
+    static char path[MAX_PATH] = {0};
+    if (!path[0]) {
+        GetModuleFileNameA(NULL, path, MAX_PATH - 16);
+        char* slash = strrchr(path, '\\');
+        strcpy(slash ? slash + 1 : path, "lsfd_log.txt");
+    }
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    FILE* f = fopen(path, "a");
+    if (f) { fprintf(f, "%02d:%02d:%02d %s\n", t.wHour, t.wMinute, t.wSecond, msg); fclose(f); }
 }
 
-// tangkap ketikan dari antrean pesan Windows: INSERT, atau /lsfd lalu Enter
+// tangkap ketikan dari antrean pesan Windows: /lsfd lalu Enter
 typedef LRESULT (WINAPI *Dispatch_t)(const MSG*);
 static Dispatch_t oDispatchA, oDispatchW;
 static int depth = 0;
@@ -393,6 +402,11 @@ static void Toggle() {
 }
 
 static void PollKeys() {
+    static bool altF = false;
+    bool now = (GetAsyncKeyState(VK_MENU) & 0x8000) && (GetAsyncKeyState('F') & 0x8000);
+    if (now && !altF) { Log("alt+f"); Toggle(); }
+    altF = now;
+
     static char seq[5] = {0};
     static bool was[256] = {false};
     const int list[] = {'L', 'S', 'F', 'D', VK_RETURN};
@@ -426,9 +440,6 @@ static void OnMsg(const MSG* m) {
         if (_stricmp(buf, "lsfd") == 0 || _stricmp(keys, "lsfd") == 0) Toggle();
         memset(buf, 0, sizeof(buf));
         memset(keys, 0, sizeof(keys));
-    } else if (m->message == WM_KEYDOWN && m->wParam == VK_INSERT && !(m->lParam & (1 << 30))) {
-        Log("insert");
-        Toggle();
     }
 }
 
@@ -529,19 +540,25 @@ static void FeedMouse(IDirect3DDevice9* dev) {
         mbtn[0] = mbtn[1] = mbtn[2] = false;
         wmDown = wmClicked = false;
     }
-    cx += mx; cy += my;                       // gerakan relatif DirectInput
+    // game/emulator menarik pointer ke tengah jendela: itu bukan gerakan mouse
+    static DWORD absAt = 0;
+    int midX = rc.right / 2, midY = rc.bottom / 2;
+    bool gMoved = g.x != lastG.x || g.y != lastG.y;
+    bool wMoved = wmX != lastWmX || wmY != lastWmY;
+    lastG = g; lastWmX = wmX; lastWmY = wmY;
+    if (gMoved && (abs(g.x - midX) > 2 || abs(g.y - midY) > 2)) { cx = g.x * sx; cy = g.y * sy; absAt = GetTickCount(); }
+    if (wMoved && (abs(wmX - midX) > 2 || abs(wmY - midY) > 2)) { cx = wmX * sx; cy = wmY * sy; absAt = GetTickCount(); }
+    if (GetTickCount() - absAt > 150) { cx += mx; cy += my; }   // tanpa posisi asli, pakai gerakan DirectInput
     diX += fabsf(mx); diY += fabsf(my);
     mx = my = 0;
-    if (g.x != lastG.x || g.y != lastG.y) { cx = g.x * sx; cy = g.y * sy; lastG = g; }
-    if (wmX != lastWmX || wmY != lastWmY) { cx = wmX * sx; cy = wmY * sy; lastWmX = wmX; lastWmY = wmY; }
     if (cx < 0) cx = 0;
     if (cy < 0) cy = 0;
     if (cx > bw - 1) cx = bw - 1;
     if (cy > bh - 1) cy = bh - 1;
 
-    if (logs < 20 && GetTickCount() - logAt > 1000) {
+    if (logs < 300 && GetTickCount() - logAt > 1000) {
         char line[160];
-        snprintf(line, sizeof(line), "diag win %ld,%ld | pesan %d,%d x%d | dinput %.0f,%.0f", g.x, g.y, wmX, wmY, wmCount, diX, diY);
+        snprintf(line, sizeof(line), "diag win %ld,%ld | pesan %d,%d x%d | dinput %.0f,%.0f | menu %.0f,%.0f", g.x, g.y, wmX, wmY, wmCount, diX, diY, cx, cy);
         Log(line);
         logs++; logAt = GetTickCount();
     }
@@ -687,7 +704,7 @@ static void DrawMenu() {
     }
     ImGui::EndChild();
     ImGui::PopID();
-    if (ImGui::Button("Tutup  (ketik /lsfd untuk buka lagi)", ImVec2(-1, 30))) isOpen = false;
+    if (ImGui::Button("Tutup  (Alt+F atau /lsfd untuk buka lagi)", ImVec2(-1, 30))) isOpen = false;
     ImGui::End();
 }
 
@@ -728,6 +745,8 @@ static HRESULT WINAPI hkEndScene(IDirect3DDevice9* dev) {
         Log("EndScene jalan, menu siap");
     }
     PollKeys();
+    static bool prevOpen = false;
+    if (isOpen != prevOpen) { Log(isOpen ? "status: terbuka" : "status: tertutup"); prevOpen = isOpen; }
     bool banner = GetTickCount() - shownAt < 20000;
     if (!isOpen) FeedMouse(dev);
     if (isOpen || banner) {
@@ -737,7 +756,7 @@ static HRESULT WINAPI hkEndScene(IDirect3DDevice9* dev) {
         FeedMouse(dev);
         ImGui::NewFrame();
         if (banner) {                      // pojok kiri atas
-            const char* txt = "LSFD ASI v9 aktif - tekan INSERT atau ketik /lsfd";
+            const char* txt = "LSFD ASI v11 aktif - tekan Alt+F atau ketik /lsfd";
             ImVec2 ts = ImGui::CalcTextSize(txt);
             ImDrawList* f = ImGui::GetForegroundDrawList();
             f->AddRectFilled(ImVec2(6, 4), ImVec2(ts.x + 22, ts.y + 14), IM_COL32(150, 14, 18, 230), 6);
