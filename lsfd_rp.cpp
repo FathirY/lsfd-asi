@@ -372,6 +372,31 @@ static WNDPROC oWndProc;
 static bool isOpen = false, isInit = false;
 static int page = 0, copied = -1;
 
+static DWORD shownAt = 0;
+
+static void Log(const char* msg) {
+    FILE* f = fopen("lsfd_log.txt", "a");
+    if (f) { fprintf(f, "%s\n", msg); fclose(f); }
+}
+
+// baca keyboard langsung tiap frame: INSERT, atau ketik /lsfd lalu Enter
+static void PollKeys() {
+    static bool was[256];
+    static char buf[5] = {0};
+    for (int k = 8; k < 256; k++) {
+        SHORT st = GetAsyncKeyState(k);
+        bool down = (st & 0x8000) != 0;
+        bool hit = !was[k] && (down || (st & 1));
+        was[k] = down;
+        if (!hit) continue;
+        if (k >= 'A' && k <= 'Z') { memmove(buf, buf + 1, 3); buf[3] = (char)k; }
+        else if (k == VK_RETURN) {
+            if (strcmp(buf, "LSFD") == 0) { isOpen = !isOpen; Log("toggle: /lsfd"); }
+            memset(buf, 0, sizeof(buf));
+        } else if (k == VK_INSERT) { isOpen = !isOpen; Log("toggle: INSERT"); }
+    }
+}
+
 static void DrawMenu() {
     ImGuiIO& io = ImGui::GetIO();
     static bool drag = false, moved = false;
@@ -444,14 +469,6 @@ static void DrawMenu() {
 }
 
 static LRESULT CALLBACK hkWndProc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
-    // deteksi ketikan "/lsfd" lalu Enter
-    static char buf[6] = {0};
-    if (m == WM_CHAR && wp >= 32 && wp < 127) { memmove(buf, buf + 1, 4); buf[4] = (char)wp; }
-    if (m == WM_KEYDOWN && wp == VK_RETURN) {
-        if (_stricmp(buf, "/lsfd") == 0) isOpen = !isOpen;
-        memset(buf, 0, sizeof(buf));
-    }
-    if (m == WM_KEYDOWN && wp == VK_INSERT && !(lp & (1 << 30))) isOpen = !isOpen;
     if (isOpen) {
         ImGui_ImplWin32_WndProcHandler(w, m, wp, lp);
         if (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST) return 0;
@@ -475,13 +492,18 @@ static HRESULT WINAPI hkEndScene(IDirect3DDevice9* dev) {
         ImGui_ImplDX9_Init(dev);
         oWndProc = (WNDPROC)SetWindowLongA(cp.hFocusWindow, GWL_WNDPROC, (LONG)hkWndProc);
         isInit = true;
+        shownAt = GetTickCount();
+        Log("EndScene jalan, menu siap");
     }
-    if (isOpen) {
-        ImGui::GetIO().MouseDrawCursor = true;
+    PollKeys();
+    bool banner = GetTickCount() - shownAt < 20000;
+    if (isOpen || banner) {
+        ImGui::GetIO().MouseDrawCursor = isOpen;
         ImGui_ImplDX9_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
-        DrawMenu();
+        if (banner) ImGui::GetForegroundDrawList()->AddText(ImVec2(20, ImGui::GetIO().DisplaySize.y / 2), IM_COL32(0, 255, 0, 255), "LSFD ASI aktif - tekan INSERT atau ketik /lsfd");
+        if (isOpen) DrawMenu();
         ImGui::EndFrame();
         ImGui::Render();
         ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
@@ -497,15 +519,17 @@ static HRESULT WINAPI hkReset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* pp) 
 static DWORD WINAPI Start(LPVOID) {
     // 0xC97C28 = pointer device D3D9 di gta_sa.exe 1.0 US
     IDirect3DDevice9** pDev = (IDirect3DDevice9**)0xC97C28;
+    Log("ASI dimuat");
     while (!GetModuleHandleA("samp.dll") || !*pDev) Sleep(200);
+    Log("samp.dll dan device ketemu");
     Sleep(5000);
     void** vt = *(void***)(*pDev);
-    if (MH_Initialize() != MH_OK) return 0;
+    if (MH_Initialize() != MH_OK) { Log("MinHook gagal"); return 0; }
     MH_CreateHook(vt[42], (void*)hkEndScene, (void**)&oEndScene);
     MH_CreateHook(vt[16], (void*)hkReset, (void**)&oReset);
     MH_CreateHook((void*)GetProcAddress(GetModuleHandleA("user32.dll"), "SetCursorPos"),
                   (void*)hkSetCursorPos, (void**)&oSetCursorPos);
-    MH_EnableHook(MH_ALL_HOOKS);
+    Log(MH_EnableHook(MH_ALL_HOOKS) == MH_OK ? "hook terpasang" : "hook GAGAL");
     return 0;
 }
 
