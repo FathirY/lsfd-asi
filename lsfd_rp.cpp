@@ -416,6 +416,72 @@ static LRESULT WINAPI hkDispatchW(const MSG* m) {
     return r;
 }
 
+// mouse GTA dibaca lewat DirectInput: saat menu terbuka, gerakannya dipakai untuk kursor menu
+typedef HRESULT (WINAPI *GetState_t)(void*, DWORD, void*);
+static GetState_t oGetState;
+static void* sysMouse = NULL;          // vtable device dipakai bersama keyboard, jadi cek ukuran data
+static bool diHooked = false;
+static float mx = 0, my = 0, wheel = 0;
+static bool mbtn[3] = {false, false, false};
+
+static HRESULT WINAPI hkGetState(void* dev, DWORD size, void* data) {
+    HRESULT hr = oGetState(dev, size, data);
+    // 16 = DIMOUSESTATE, 20 = DIMOUSESTATE2
+    if (isOpen && SUCCEEDED(hr) && data && (size == 16 || size == 20)) {
+        static bool logged = false;
+        if (!logged) { Log("mouse dinput terbaca"); logged = true; }
+        LONG* axis = (LONG*)data;          // X, Y, roda
+        const BYTE* b = (const BYTE*)data + 12;
+        mx += axis[0];
+        my += axis[1];
+        wheel += axis[2] / 120.0f;
+        for (int i = 0; i < 3; i++) mbtn[i] = (b[i] & 0x80) != 0;
+        memset(data, 0, size);             // game tidak menerima apa-apa: kamera diam
+    }
+    return hr;
+}
+
+static void HookMouse() {
+    typedef HRESULT (WINAPI *Create_t)(HINSTANCE, DWORD, const GUID&, void**, void*);
+    static const GUID iidDI8A = {0xBF798030, 0x483A, 0x4DA2, {0xAA, 0x99, 0x5D, 0x64, 0xED, 0x36, 0x97, 0x00}};
+    static const GUID guidMouse = {0x6F1D2B60, 0xD5A0, 0x11CF, {0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00}};
+    HMODULE lib = LoadLibraryA("dinput8.dll");
+    Create_t create = lib ? (Create_t)GetProcAddress(lib, "DirectInput8Create") : NULL;
+    void* di = NULL;
+    if (!create || FAILED(create(GetModuleHandleA(NULL), 0x0800, iidDI8A, &di, NULL))) { Log("dinput gagal"); return; }
+    typedef HRESULT (WINAPI *CreateDev_t)(void*, const GUID&, void**, void*);
+    typedef ULONG (WINAPI *Release_t)(void*);
+    void** divt = *(void***)di;
+    if (SUCCEEDED(((CreateDev_t)divt[3])(di, guidMouse, &sysMouse, NULL))) {
+        void** dvt = *(void***)sysMouse;
+        diHooked = MH_CreateHook(dvt[9], (void*)hkGetState, (void**)&oGetState) == MH_OK;
+        ((Release_t)dvt[2])(sysMouse);
+    }
+    ((Release_t)divt[2])(di);
+    Log(diHooked ? "hook mouse dibuat" : "hook mouse gagal");
+}
+
+// kirim posisi dan klik ke ImGui
+static void FeedMouse() {
+    static bool wasOpen = false;
+    ImGuiIO& io = ImGui::GetIO();
+    ImVec2 ds = io.DisplaySize;
+    if (isOpen && !wasOpen) {              // baru dibuka: kursor di tengah
+        mx = ds.x / 2; my = ds.y / 2; wheel = 0;
+        mbtn[0] = mbtn[1] = mbtn[2] = false;
+    }
+    wasOpen = isOpen;
+    if (!isOpen || !diHooked) return;
+    if (mx < 0) mx = 0;
+    if (my < 0) my = 0;
+    if (mx > ds.x - 1) mx = ds.x - 1;
+    if (my > ds.y - 1) my = ds.y - 1;
+    io.ConfigInputTrickleEventQueue = false;
+    io.AddMousePosEvent(mx, my);
+    for (int i = 0; i < 3; i++) io.AddMouseButtonEvent(i, mbtn[i]);
+    if (wheel != 0) { io.AddMouseWheelEvent(0, wheel); wheel = 0; }
+}
+
 static void DrawMenu() {
     ImGuiIO& io = ImGui::GetIO();
     static bool drag = false, moved = false;
@@ -489,8 +555,10 @@ static void DrawMenu() {
 
 static LRESULT CALLBACK hkWndProc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     if (isOpen) {
-        ImGui_ImplWin32_WndProcHandler(w, m, wp, lp);
-        if (m >= WM_MOUSEFIRST && m <= WM_MOUSELAST) return 0;
+        bool isMouse = m >= WM_MOUSEFIRST && m <= WM_MOUSELAST;
+        // kalau hook mouse aktif, data mouse datang dari DirectInput saja
+        if (!isMouse || !diHooked) ImGui_ImplWin32_WndProcHandler(w, m, wp, lp);
+        if (isMouse) return 0;
     }
     return CallWindowProcA(oWndProc, w, m, wp, lp);
 }
@@ -515,12 +583,14 @@ static HRESULT WINAPI hkEndScene(IDirect3DDevice9* dev) {
         Log("EndScene jalan, menu siap");
     }
     bool banner = GetTickCount() - shownAt < 20000;
+    if (!isOpen) FeedMouse();
     if (isOpen || banner) {
         ImGui::GetIO().MouseDrawCursor = isOpen;
         ImGui_ImplDX9_NewFrame();
         ImGui_ImplWin32_NewFrame();
+        FeedMouse();
         ImGui::NewFrame();
-        if (banner) ImGui::GetForegroundDrawList()->AddText(ImVec2(20, ImGui::GetIO().DisplaySize.y / 2), IM_COL32(0, 255, 0, 255), "LSFD ASI v3 aktif - tekan INSERT atau ketik /lsfd");
+        if (banner) ImGui::GetForegroundDrawList()->AddText(ImVec2(20, ImGui::GetIO().DisplaySize.y / 2), IM_COL32(0, 255, 0, 255), "LSFD ASI v4 aktif - tekan INSERT atau ketik /lsfd");
         if (isOpen) DrawMenu();
         ImGui::EndFrame();
         ImGui::Render();
@@ -551,6 +621,7 @@ static DWORD WINAPI Start(LPVOID) {
                   (void*)hkDispatchA, (void**)&oDispatchA);
     MH_CreateHook((void*)GetProcAddress(GetModuleHandleA("user32.dll"), "DispatchMessageW"),
                   (void*)hkDispatchW, (void**)&oDispatchW);
+    HookMouse();
     Log(MH_EnableHook(MH_ALL_HOOKS) == MH_OK ? "hook terpasang" : "hook GAGAL");
     return 0;
 }
