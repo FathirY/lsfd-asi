@@ -52,5 +52,4 @@ Mod ini adalah hasil **konversi ke `.asi`** dari file `.lua` buatan **Xiou Drake
 
 ## ⚠️ Catatan
 
-- Cek dulu aturan server soal penggunaan mod `.asi`. Pemakaian jadi tanggung jawab masing-masing.
 - Kalau ada bug, laporkan lewat [Issues](../../issues) dan sertakan `lsfd_log.txt`.
