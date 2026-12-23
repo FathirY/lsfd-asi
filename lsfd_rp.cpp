@@ -384,6 +384,33 @@ typedef LRESULT (WINAPI *Dispatch_t)(const MSG*);
 static Dispatch_t oDispatchA, oDispatchW;
 static int depth = 0;
 
+static DWORD toggledAt = 0;
+static void Toggle() {
+    if (GetTickCount() - toggledAt < 700) return;   // dua pembaca, jangan dobel
+    toggledAt = GetTickCount();
+    isOpen = !isOpen;
+    Log(isOpen ? "menu dibuka" : "menu ditutup");
+}
+
+static void PollKeys() {
+    static char seq[5] = {0};
+    static bool was[256] = {false};
+    const int list[] = {'L', 'S', 'F', 'D', VK_RETURN};
+    for (int k : list) {
+        bool down = (GetAsyncKeyState(k) & 0x8000) != 0;
+        if (down && !was[k]) {
+            if (k == VK_RETURN) {
+                if (strcmp(seq, "LSFD") == 0) Toggle();
+                memset(seq, 0, sizeof(seq));
+            } else {
+                memmove(seq, seq + 1, 3);
+                seq[3] = (char)k;
+            }
+        }
+        was[k] = down;
+    }
+}
+
 static void OnMsg(const MSG* m) {
     static char buf[5] = {0}, keys[5] = {0};
     if (m->message == WM_CHAR && m->wParam != '\r') {
@@ -396,12 +423,12 @@ static void OnMsg(const MSG* m) {
         char line[64];
         snprintf(line, sizeof(line), "enter, huruf: %s, tombol: %s", buf, keys);
         Log(line);
-        if (_stricmp(buf, "lsfd") == 0 || _stricmp(keys, "lsfd") == 0) isOpen = !isOpen;
+        if (_stricmp(buf, "lsfd") == 0 || _stricmp(keys, "lsfd") == 0) Toggle();
         memset(buf, 0, sizeof(buf));
         memset(keys, 0, sizeof(keys));
     } else if (m->message == WM_KEYDOWN && m->wParam == VK_INSERT && !(m->lParam & (1 << 30))) {
         Log("insert");
-        isOpen = !isOpen;
+        Toggle();
     }
 }
 
@@ -468,6 +495,7 @@ static void HookMouse() {
 // posisi kursor: pakai sumber mana pun yang benar-benar bergerak
 static HWND gameWnd = NULL;
 static int wmX = 0, wmY = 0, wmCount = 0;
+static bool wmDown = false, wmClicked = false;
 
 static void FeedMouse(IDirect3DDevice9* dev) {
     static bool wasOpen = false;
@@ -499,6 +527,7 @@ static void FeedMouse(IDirect3DDevice9* dev) {
         lastG = g; lastWmX = wmX; lastWmY = wmY;
         wmCount = 0; logs = 0; logAt = 0;
         mbtn[0] = mbtn[1] = mbtn[2] = false;
+        wmDown = wmClicked = false;
     }
     cx += mx; cy += my;                       // gerakan relatif DirectInput
     diX += fabsf(mx); diY += fabsf(my);
@@ -518,8 +547,9 @@ static void FeedMouse(IDirect3DDevice9* dev) {
     }
     io.ConfigInputTrickleEventQueue = false;
     io.AddMousePosEvent(cx, cy);
-    for (int i = 0; i < 3; i++)
-        io.AddMouseButtonEvent(i, mbtn[i] || (GetAsyncKeyState(i == 0 ? VK_LBUTTON : i == 1 ? VK_RBUTTON : VK_MBUTTON) & 0x8000));
+    bool left = mbtn[0] || wmDown || wmClicked || (GetAsyncKeyState(VK_LBUTTON) & 0x8000);
+    wmClicked = false;
+    io.AddMouseButtonEvent(0, left);
     if (wheel != 0) { io.AddMouseWheelEvent(0, wheel); wheel = 0; }
 }
 
@@ -662,6 +692,11 @@ static void DrawMenu() {
 }
 
 static LRESULT CALLBACK hkWndProc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
+    if (m == WM_LBUTTONDOWN || m == WM_LBUTTONDBLCLK) {
+        wmDown = wmClicked = true; wmX = (short)LOWORD(lp); wmY = (short)HIWORD(lp);
+        if (isOpen) Log("klik");
+    }
+    if (m == WM_LBUTTONUP) wmDown = false;
     if (m == WM_MOUSEMOVE) { wmX = (short)LOWORD(lp); wmY = (short)HIWORD(lp); wmCount++; }
     if (isOpen) {
         bool isMouse = m >= WM_MOUSEFIRST && m <= WM_MOUSELAST;
@@ -692,22 +727,30 @@ static HRESULT WINAPI hkEndScene(IDirect3DDevice9* dev) {
         shownAt = GetTickCount();
         Log("EndScene jalan, menu siap");
     }
+    PollKeys();
     bool banner = GetTickCount() - shownAt < 20000;
     if (!isOpen) FeedMouse(dev);
     if (isOpen || banner) {
-        ImGui::GetIO().MouseDrawCursor = isOpen;
+        ImGui::GetIO().MouseDrawCursor = false;
         ImGui_ImplDX9_NewFrame();
         ImGui_ImplWin32_NewFrame();
         FeedMouse(dev);
         ImGui::NewFrame();
         if (banner) {                      // pojok kiri atas
-            const char* txt = "LSFD ASI v8 aktif - tekan INSERT atau ketik /lsfd";
+            const char* txt = "LSFD ASI v9 aktif - tekan INSERT atau ketik /lsfd";
             ImVec2 ts = ImGui::CalcTextSize(txt);
             ImDrawList* f = ImGui::GetForegroundDrawList();
             f->AddRectFilled(ImVec2(6, 4), ImVec2(ts.x + 22, ts.y + 14), IM_COL32(150, 14, 18, 230), 6);
             f->AddText(ImVec2(14, 9), IM_COL32_WHITE, txt);
         }
-        if (isOpen) DrawMenu();
+        if (isOpen) {
+            DrawMenu();
+            ImVec2 p = ImGui::GetIO().MousePos;
+            ImDrawList* f = ImGui::GetForegroundDrawList();
+            ImVec2 a(p.x, p.y), b(p.x, p.y + 24), c(p.x + 17, p.y + 17);
+            f->AddTriangleFilled(a, b, c, IM_COL32(255, 225, 0, 255));
+            f->AddTriangle(a, b, c, IM_COL32(0, 0, 0, 255), 2);
+        }
         ImGui::EndFrame();
         ImGui::Render();
         ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
