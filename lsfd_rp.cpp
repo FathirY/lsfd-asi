@@ -379,22 +379,41 @@ static void Log(const char* msg) {
     if (f) { fprintf(f, "%s\n", msg); fclose(f); }
 }
 
-// baca keyboard langsung tiap frame: INSERT, atau ketik /lsfd lalu Enter
-static void PollKeys() {
-    static bool was[256];
+// tangkap ketikan dari antrean pesan Windows: INSERT, atau /lsfd lalu Enter
+typedef LRESULT (WINAPI *Dispatch_t)(const MSG*);
+static Dispatch_t oDispatchA, oDispatchW;
+static int depth = 0;
+
+static void OnMsg(const MSG* m) {
     static char buf[5] = {0};
-    for (int k = 8; k < 256; k++) {
-        SHORT st = GetAsyncKeyState(k);
-        bool down = (st & 0x8000) != 0;
-        bool hit = !was[k] && (down || (st & 1));
-        was[k] = down;
-        if (!hit) continue;
-        if (k >= 'A' && k <= 'Z') { memmove(buf, buf + 1, 3); buf[3] = (char)k; }
-        else if (k == VK_RETURN) {
-            if (strcmp(buf, "LSFD") == 0) { isOpen = !isOpen; Log("toggle: /lsfd"); }
-            memset(buf, 0, sizeof(buf));
-        } else if (k == VK_INSERT) { isOpen = !isOpen; Log("toggle: INSERT"); }
+    if (m->message == WM_CHAR && m->wParam != '\r') {
+        memmove(buf, buf + 1, 3);
+        buf[3] = m->wParam < 128 ? (char)m->wParam : '?';
+    } else if (m->message == WM_KEYDOWN && m->wParam == VK_RETURN) {
+        char line[64];
+        snprintf(line, sizeof(line), "enter, 4 huruf terakhir: %s", buf);
+        Log(line);
+        if (_stricmp(buf, "lsfd") == 0) isOpen = !isOpen;
+        memset(buf, 0, sizeof(buf));
+    } else if (m->message == WM_KEYDOWN && m->wParam == VK_INSERT && !(m->lParam & (1 << 30))) {
+        Log("insert");
+        isOpen = !isOpen;
     }
+}
+
+static LRESULT WINAPI hkDispatchA(const MSG* m) {
+    if (depth == 0 && m) OnMsg(m);
+    depth++;
+    LRESULT r = oDispatchA(m);
+    depth--;
+    return r;
+}
+static LRESULT WINAPI hkDispatchW(const MSG* m) {
+    if (depth == 0 && m) OnMsg(m);
+    depth++;
+    LRESULT r = oDispatchW(m);
+    depth--;
+    return r;
 }
 
 static void DrawMenu() {
@@ -495,14 +514,13 @@ static HRESULT WINAPI hkEndScene(IDirect3DDevice9* dev) {
         shownAt = GetTickCount();
         Log("EndScene jalan, menu siap");
     }
-    PollKeys();
     bool banner = GetTickCount() - shownAt < 20000;
     if (isOpen || banner) {
         ImGui::GetIO().MouseDrawCursor = isOpen;
         ImGui_ImplDX9_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
-        if (banner) ImGui::GetForegroundDrawList()->AddText(ImVec2(20, ImGui::GetIO().DisplaySize.y / 2), IM_COL32(0, 255, 0, 255), "LSFD ASI aktif - tekan INSERT atau ketik /lsfd");
+        if (banner) ImGui::GetForegroundDrawList()->AddText(ImVec2(20, ImGui::GetIO().DisplaySize.y / 2), IM_COL32(0, 255, 0, 255), "LSFD ASI v3 aktif - tekan INSERT atau ketik /lsfd");
         if (isOpen) DrawMenu();
         ImGui::EndFrame();
         ImGui::Render();
@@ -529,6 +547,10 @@ static DWORD WINAPI Start(LPVOID) {
     MH_CreateHook(vt[16], (void*)hkReset, (void**)&oReset);
     MH_CreateHook((void*)GetProcAddress(GetModuleHandleA("user32.dll"), "SetCursorPos"),
                   (void*)hkSetCursorPos, (void**)&oSetCursorPos);
+    MH_CreateHook((void*)GetProcAddress(GetModuleHandleA("user32.dll"), "DispatchMessageA"),
+                  (void*)hkDispatchA, (void**)&oDispatchA);
+    MH_CreateHook((void*)GetProcAddress(GetModuleHandleA("user32.dll"), "DispatchMessageW"),
+                  (void*)hkDispatchW, (void**)&oDispatchW);
     Log(MH_EnableHook(MH_ALL_HOOKS) == MH_OK ? "hook terpasang" : "hook GAGAL");
     return 0;
 }
