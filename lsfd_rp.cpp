@@ -461,24 +461,42 @@ static void HookMouse() {
     Log(diHooked ? "hook mouse dibuat" : "hook mouse gagal");
 }
 
-// kirim posisi dan klik ke ImGui
-static void FeedMouse() {
-    static bool wasOpen = false;
+// posisi ikut kursor asli (yang berfungsi), klik dari DirectInput
+static HWND gameWnd = NULL;
+
+static void FeedMouse(IDirect3DDevice9* dev) {
+    static bool wasOpen = false, logged = false;
     ImGuiIO& io = ImGui::GetIO();
-    ImVec2 ds = io.DisplaySize;
-    if (isOpen && !wasOpen) {              // baru dibuka: kursor di tengah
-        mx = ds.x / 2; my = ds.y / 2; wheel = 0;
+    if (isOpen && !wasOpen) {
+        wheel = 0; logged = false;
         mbtn[0] = mbtn[1] = mbtn[2] = false;
     }
     wasOpen = isOpen;
-    if (!isOpen || !diHooked) return;
-    if (mx < 0) mx = 0;
-    if (my < 0) my = 0;
-    if (mx > ds.x - 1) mx = ds.x - 1;
-    if (my > ds.y - 1) my = ds.y - 1;
+    if (!isOpen) return;
+
+    // ukuran gambar game bisa beda dengan ukuran jendela, jadi posisi diskalakan
+    float bw = io.DisplaySize.x, bh = io.DisplaySize.y;
+    IDirect3DSurface9* back = NULL;
+    if (SUCCEEDED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back))) {
+        D3DSURFACE_DESC d;
+        if (SUCCEEDED(back->GetDesc(&d))) { bw = (float)d.Width; bh = (float)d.Height; }
+        back->Release();
+    }
+    POINT p;
+    RECT rc;
+    if (!GetCursorPos(&p) || !ScreenToClient(gameWnd, &p) || !GetClientRect(gameWnd, &rc) || rc.right <= 0 || rc.bottom <= 0) return;
+    io.DisplaySize = ImVec2(bw, bh);
+    float x = p.x * bw / rc.right, y = p.y * bh / rc.bottom;
+    if (!logged) {
+        char line[128];
+        snprintf(line, sizeof(line), "kursor %ld,%ld jendela %ldx%ld gambar %.0fx%.0f", p.x, p.y, rc.right, rc.bottom, bw, bh);
+        Log(line);
+        logged = true;
+    }
     io.ConfigInputTrickleEventQueue = false;
-    io.AddMousePosEvent(mx, my);
-    for (int i = 0; i < 3; i++) io.AddMouseButtonEvent(i, mbtn[i]);
+    io.AddMousePosEvent(x, y);
+    for (int i = 0; i < 3; i++)
+        io.AddMouseButtonEvent(i, mbtn[i] || (GetAsyncKeyState(i == 0 ? VK_LBUTTON : i == 1 ? VK_RBUTTON : VK_MBUTTON) & 0x8000));
     if (wheel != 0) { io.AddMouseWheelEvent(0, wheel); wheel = 0; }
 }
 
@@ -575,6 +593,7 @@ static HRESULT WINAPI hkEndScene(IDirect3DDevice9* dev) {
         ImGui::GetIO().IniFilename = NULL;
         ImGui::GetIO().ConfigWindowsMoveFromTitleBarOnly = true;
         ImGui::StyleColorsDark();
+        gameWnd = cp.hFocusWindow;
         ImGui_ImplWin32_Init(cp.hFocusWindow);
         ImGui_ImplDX9_Init(dev);
         oWndProc = (WNDPROC)SetWindowLongA(cp.hFocusWindow, GWL_WNDPROC, (LONG)hkWndProc);
@@ -583,14 +602,14 @@ static HRESULT WINAPI hkEndScene(IDirect3DDevice9* dev) {
         Log("EndScene jalan, menu siap");
     }
     bool banner = GetTickCount() - shownAt < 20000;
-    if (!isOpen) FeedMouse();
+    if (!isOpen) FeedMouse(dev);
     if (isOpen || banner) {
         ImGui::GetIO().MouseDrawCursor = isOpen;
         ImGui_ImplDX9_NewFrame();
         ImGui_ImplWin32_NewFrame();
-        FeedMouse();
+        FeedMouse(dev);
         ImGui::NewFrame();
-        if (banner) ImGui::GetForegroundDrawList()->AddText(ImVec2(20, ImGui::GetIO().DisplaySize.y / 2), IM_COL32(0, 255, 0, 255), "LSFD ASI v4 aktif - tekan INSERT atau ketik /lsfd");
+        if (banner) ImGui::GetForegroundDrawList()->AddText(ImVec2(20, ImGui::GetIO().DisplaySize.y / 2), IM_COL32(0, 255, 0, 255), "LSFD ASI v5 aktif - tekan INSERT atau ketik /lsfd");
         if (isOpen) DrawMenu();
         ImGui::EndFrame();
         ImGui::Render();
