@@ -385,16 +385,20 @@ static Dispatch_t oDispatchA, oDispatchW;
 static int depth = 0;
 
 static void OnMsg(const MSG* m) {
-    static char buf[5] = {0};
+    static char buf[5] = {0}, keys[5] = {0};
     if (m->message == WM_CHAR && m->wParam != '\r') {
         memmove(buf, buf + 1, 3);
         buf[3] = m->wParam < 128 ? (char)m->wParam : '?';
+    } else if (m->message == WM_KEYDOWN && m->wParam >= 'A' && m->wParam <= 'Z') {
+        memmove(keys, keys + 1, 3);
+        keys[3] = (char)m->wParam;
     } else if (m->message == WM_KEYDOWN && m->wParam == VK_RETURN) {
         char line[64];
-        snprintf(line, sizeof(line), "enter, 4 huruf terakhir: %s", buf);
+        snprintf(line, sizeof(line), "enter, huruf: %s, tombol: %s", buf, keys);
         Log(line);
-        if (_stricmp(buf, "lsfd") == 0) isOpen = !isOpen;
+        if (_stricmp(buf, "lsfd") == 0 || _stricmp(keys, "lsfd") == 0) isOpen = !isOpen;
         memset(buf, 0, sizeof(buf));
+        memset(keys, 0, sizeof(keys));
     } else if (m->message == WM_KEYDOWN && m->wParam == VK_INSERT && !(m->lParam & (1 << 30))) {
         Log("insert");
         isOpen = !isOpen;
@@ -461,20 +465,19 @@ static void HookMouse() {
     Log(diHooked ? "hook mouse dibuat" : "hook mouse gagal");
 }
 
-// posisi ikut kursor asli (yang berfungsi), klik dari DirectInput
+// posisi kursor: pakai sumber mana pun yang benar-benar bergerak
 static HWND gameWnd = NULL;
+static int wmX = 0, wmY = 0, wmCount = 0;
 
 static void FeedMouse(IDirect3DDevice9* dev) {
-    static bool wasOpen = false, logged = false;
+    static bool wasOpen = false;
+    static float cx = 0, cy = 0, diX = 0, diY = 0;
+    static POINT lastG = {0, 0};
+    static int lastWmX = 0, lastWmY = 0, logs = 0;
+    static DWORD logAt = 0;
     ImGuiIO& io = ImGui::GetIO();
-    if (isOpen && !wasOpen) {
-        wheel = 0; logged = false;
-        mbtn[0] = mbtn[1] = mbtn[2] = false;
-    }
-    wasOpen = isOpen;
-    if (!isOpen) return;
+    if (!isOpen) { wasOpen = false; return; }
 
-    // ukuran gambar game bisa beda dengan ukuran jendela, jadi posisi diskalakan
     float bw = io.DisplaySize.x, bh = io.DisplaySize.y;
     IDirect3DSurface9* back = NULL;
     if (SUCCEEDED(dev->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back))) {
@@ -482,22 +485,84 @@ static void FeedMouse(IDirect3DDevice9* dev) {
         if (SUCCEEDED(back->GetDesc(&d))) { bw = (float)d.Width; bh = (float)d.Height; }
         back->Release();
     }
-    POINT p;
     RECT rc;
-    if (!GetCursorPos(&p) || !ScreenToClient(gameWnd, &p) || !GetClientRect(gameWnd, &rc) || rc.right <= 0 || rc.bottom <= 0) return;
+    if (!GetClientRect(gameWnd, &rc) || rc.right <= 0 || rc.bottom <= 0) return;
     io.DisplaySize = ImVec2(bw, bh);
-    float x = p.x * bw / rc.right, y = p.y * bh / rc.bottom;
-    if (!logged) {
-        char line[128];
-        snprintf(line, sizeof(line), "kursor %ld,%ld jendela %ldx%ld gambar %.0fx%.0f", p.x, p.y, rc.right, rc.bottom, bw, bh);
+    float sx = bw / rc.right, sy = bh / rc.bottom;
+    POINT g = lastG;
+    if (GetCursorPos(&g)) ScreenToClient(gameWnd, &g);
+
+    if (!wasOpen) {
+        wasOpen = true;
+        cx = bw / 2; cy = bh / 2;
+        mx = my = wheel = diX = diY = 0;
+        lastG = g; lastWmX = wmX; lastWmY = wmY;
+        wmCount = 0; logs = 0; logAt = 0;
+        mbtn[0] = mbtn[1] = mbtn[2] = false;
+    }
+    cx += mx; cy += my;                       // gerakan relatif DirectInput
+    diX += fabsf(mx); diY += fabsf(my);
+    mx = my = 0;
+    if (g.x != lastG.x || g.y != lastG.y) { cx = g.x * sx; cy = g.y * sy; lastG = g; }
+    if (wmX != lastWmX || wmY != lastWmY) { cx = wmX * sx; cy = wmY * sy; lastWmX = wmX; lastWmY = wmY; }
+    if (cx < 0) cx = 0;
+    if (cy < 0) cy = 0;
+    if (cx > bw - 1) cx = bw - 1;
+    if (cy > bh - 1) cy = bh - 1;
+
+    if (logs < 20 && GetTickCount() - logAt > 1000) {
+        char line[160];
+        snprintf(line, sizeof(line), "diag win %ld,%ld | pesan %d,%d x%d | dinput %.0f,%.0f", g.x, g.y, wmX, wmY, wmCount, diX, diY);
         Log(line);
-        logged = true;
+        logs++; logAt = GetTickCount();
     }
     io.ConfigInputTrickleEventQueue = false;
-    io.AddMousePosEvent(x, y);
+    io.AddMousePosEvent(cx, cy);
     for (int i = 0; i < 3; i++)
         io.AddMouseButtonEvent(i, mbtn[i] || (GetAsyncKeyState(i == 0 ? VK_LBUTTON : i == 1 ? VK_RBUTTON : VK_MBUTTON) & 0x8000));
     if (wheel != 0) { io.AddMouseWheelEvent(0, wheel); wheel = 0; }
+}
+
+// salib Maltese, lambang pemadam kebakaran
+static void Cross(ImDrawList* d, ImVec2 c, float r) {
+    const ImU32 gold = IM_COL32(242, 190, 60, 255);
+    const float dirs[4][2] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+    for (int i = 0; i < 4; i++) {
+        float x = dirs[i][0], y = dirs[i][1];
+        ImVec2 a(c.x + x * r - y * r * 0.6f, c.y + y * r + x * r * 0.6f);
+        ImVec2 b(c.x + x * r + y * r * 0.6f, c.y + y * r - x * r * 0.6f);
+        ImVec2 n(c.x + x * r * 0.72f, c.y + y * r * 0.72f);
+        d->AddTriangleFilled(c, a, n, gold);
+        d->AddTriangleFilled(c, n, b, gold);
+    }
+    d->AddCircleFilled(c, r * 0.34f, IM_COL32(150, 14, 18, 255));
+    d->AddCircle(c, r * 0.34f, IM_COL32_WHITE, 0, 1.5f);
+}
+
+static const ImVec4 ACCENT(0.86f, 0.08f, 0.10f, 1);
+
+static void SetupStyle() {
+    ImGui::StyleColorsDark();
+    ImGuiStyle& s = ImGui::GetStyle();
+    s.WindowRounding = 14; s.ChildRounding = 10; s.FrameRounding = 8; s.ScrollbarRounding = 8;
+    s.WindowBorderSize = 0; s.ChildBorderSize = 0;
+    s.WindowPadding = ImVec2(12, 12); s.FramePadding = ImVec2(10, 7); s.ItemSpacing = ImVec2(8, 8);
+    s.ScrollbarSize = 10; s.WindowTitleAlign = ImVec2(0.5f, 0.5f);
+    ImVec4* c = s.Colors;
+    c[ImGuiCol_WindowBg] = ImVec4(0.09f, 0.04f, 0.04f, 0.97f);
+    c[ImGuiCol_ChildBg] = ImVec4(0.14f, 0.06f, 0.06f, 1);
+    c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = c[ImGuiCol_TitleBgCollapsed] = ImVec4(0.55f, 0.10f, 0.14f, 1);
+    c[ImGuiCol_Button] = ImVec4(0.62f, 0.08f, 0.09f, 1);
+    c[ImGuiCol_ButtonHovered] = ImVec4(0.82f, 0.12f, 0.12f, 1);
+    c[ImGuiCol_ButtonActive] = ACCENT;
+    c[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0);
+    c[ImGuiCol_ScrollbarGrab] = ImVec4(0.55f, 0.10f, 0.10f, 1);
+    c[ImGuiCol_Separator] = ImVec4(0.85f, 0.65f, 0.20f, 0.6f);
+
+    // pakai font Windows kalau ada, kalau tidak tetap font bawaan
+    const char* font = "C:\\Windows\\Fonts\\segoeui.ttf";
+    if (GetFileAttributesA(font) == INVALID_FILE_ATTRIBUTES) font = "C:\\Windows\\Fonts\\arial.ttf";
+    if (GetFileAttributesA(font) != INVALID_FILE_ATTRIBUTES) ImGui::GetIO().Fonts->AddFontFromFileTTF(font, 16.0f);
 }
 
 static void DrawMenu() {
@@ -506,24 +571,43 @@ static void DrawMenu() {
     static ImVec2 start, last;
     ImVec2 ds = io.DisplaySize;
     ImGui::SetNextWindowPos(ImVec2(ds.x / 2, ds.y / 2), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(ds.x < 780 ? ds.x - 20 : 760, ds.y < 540 ? ds.y - 20 : 520), ImGuiCond_FirstUseEver);
-    ImGui::Begin("LSFD - Panduan & Salin RP Cepat", &isOpen);
+    ImGui::SetNextWindowSize(ImVec2(ds.x < 840 ? ds.x - 20 : 820, ds.y < 560 ? ds.y - 20 : 540), ImGuiCond_FirstUseEver);
+    ImGui::Begin("LSFD  |  Panduan & Salin RP Cepat", &isOpen, ImGuiWindowFlags_NoCollapse);
+    {
+        ImDrawList* h = ImGui::GetWindowDrawList();
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        float w = ImGui::GetContentRegionAvail().x;
+        h->AddRectFilled(p, ImVec2(p.x + w, p.y + 54), IM_COL32(150, 14, 18, 255), 10);
+        h->AddRectFilled(ImVec2(p.x, p.y + 57), ImVec2(p.x + w, p.y + 61), IM_COL32(242, 190, 60, 255), 2);
+        Cross(h, ImVec2(p.x + 30, p.y + 27), 21);
+        h->AddText(ImGui::GetFont(), ImGui::GetFontSize() * 1.3f, ImVec2(p.x + 64, p.y + 7), IM_COL32_WHITE, "LOS SANTOS FIRE DEPARTMENT");
+        h->AddText(ImVec2(p.x + 64, p.y + 33), IM_COL32(255, 215, 130, 255), "Serving with Courage, Integrity, and Pride");
+        ImGui::Dummy(ImVec2(w, 61));
+    }
 
-    float tabH = ImGui::GetFrameHeight() + ImGui::GetStyle().ScrollbarSize;
-    ImGui::BeginChild("tabs", ImVec2(0, tabH), false, ImGuiWindowFlags_HorizontalScrollbar);
+    // menu samping
+    ImGui::BeginChild("samping", ImVec2(210, -40), true);
     for (int i = 0; i < NPAGES; i++) {
-        if (i) ImGui::SameLine();
+        ImGui::PushID(i);
+        float w = ImGui::GetContentRegionAvail().x;
+        ImVec2 ts = ImGui::CalcTextSize(PAGES[i].title, NULL, false, w - 18);
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton("hal", ImVec2(w, ts.y + 14))) { page = i; copied = -1; }
+        ImDrawList* dl = ImGui::GetWindowDrawList();
         bool act = i == page;
-        ImGui::PushStyleColor(ImGuiCol_Button, act ? ImVec4(0.8f, 0.2f, 0.2f, 1) : ImVec4(0.22f, 0.24f, 0.28f, 1));
-        if (ImGui::Button(PAGES[i].title)) { page = i; copied = -1; }
-        ImGui::PopStyleColor();
+        if (act || ImGui::IsItemHovered())
+            dl->AddRectFilled(p, ImVec2(p.x + w, p.y + ts.y + 14), act ? IM_COL32(220, 25, 30, 110) : IM_COL32(255, 255, 255, 18), 8);
+        if (act) dl->AddRectFilled(p, ImVec2(p.x + 4, p.y + ts.y + 14), IM_COL32(242, 190, 60, 255), 2);
+        dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(p.x + 12, p.y + 7),
+                    act ? IM_COL32_WHITE : IM_COL32(170, 178, 192, 255), PAGES[i].title, NULL, w - 18);
+        ImGui::PopID();
     }
     ImGui::EndChild();
-    ImGui::Separator();
-    if (copied >= 0) ImGui::TextColored(ImVec4(0.2f, 1, 0.4f, 1), "[Tersalin ke Clipboard!]");
+    ImGui::SameLine();
 
-    ImGui::BeginChild("isi", ImVec2(0, -34), true);
-    // geser dengan jari untuk scroll
+    ImGui::PushID(page);                       // tiap halaman punya posisi scroll sendiri
+    ImGui::BeginChild(ImGui::GetID("isi"), ImVec2(0, -40), true);
+    // tahan lalu geser untuk scroll
     if (ImGui::IsMouseClicked(0)) {
         float right = ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - ImGui::GetStyle().ScrollbarSize;
         drag = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && io.MousePos.x < right;
@@ -540,38 +624,45 @@ static void DrawMenu() {
     }
 
     float width = ImGui::GetContentRegionAvail().x;
-    const float btn = 62;
+    const float btn = 76, pad = 10;
+    ImDrawList* dl = ImGui::GetWindowDrawList();
     for (int i = 0; i < PAGES[page].n; i++) {
         const Item& it = PAGES[page].items[i];
-        ImGui::PushID(page * 1000 + i);
+        ImGui::PushID(i);
         if (it.k == H) {
             ImGui::Spacing();
-            ImGui::TextColored(ImVec4(0.35f, 0.8f, 1, 1), "%s", it.t);
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.97f, 0.76f, 0.28f, 1));
+            ImGui::TextWrapped("%s", it.t);
+            ImGui::PopStyleColor();
             ImGui::Separator();
-        } else if (it.k == R) {
-            ImGui::BeginGroup();
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width - btn - 14);
-            if (copied == i) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.3f, 1, 0.5f, 1));
-            ImGui::TextUnformatted(it.t);
-            if (copied == i) ImGui::PopStyleColor();
-            ImGui::PopTextWrapPos();
-            ImGui::EndGroup();
-            ImGui::SameLine(width - btn);
-            if (ImGui::Button("Salin", ImVec2(btn, 22)) && !wasMoved) { ImGui::SetClipboardText(it.t); copied = i; }
+        } else if (it.k == R) {                // kartu perintah
+            float tw = width - btn - pad * 3;
+            float th = ImGui::CalcTextSize(it.t, NULL, false, tw).y;
+            float h = (th > 30 ? th : 30) + pad * 2;
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            bool done = copied == i;
+            dl->AddRectFilled(p, ImVec2(p.x + width, p.y + h), done ? IM_COL32(34, 90, 62, 255) : IM_COL32(48, 22, 22, 255), 10);
+            if (!done) dl->AddRectFilled(p, ImVec2(p.x + 3, p.y + h), IM_COL32(220, 30, 30, 255), 2);
+            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(p.x + pad, p.y + (h - th) / 2), IM_COL32(235, 238, 245, 255), it.t, NULL, tw);
+            ImGui::SetCursorScreenPos(ImVec2(p.x + width - btn - pad, p.y + (h - 30) / 2));
+            if (ImGui::Button(done ? "Tersalin" : "Salin", ImVec2(btn, 30)) && !wasMoved) { ImGui::SetClipboardText(it.t); copied = i; }
+            ImGui::SetCursorScreenPos(p);
+            ImGui::Dummy(ImVec2(width, h));
         } else {
-            ImGui::PushStyleColor(ImGuiCol_Text, it.k == V ? ImVec4(1, 0.65f, 0.35f, 1) : ImVec4(0.75f, 0.78f, 0.82f, 1));
+            ImGui::PushStyleColor(ImGuiCol_Text, it.k == V ? ImVec4(1, 0.70f, 0.38f, 1) : ImVec4(0.66f, 0.70f, 0.78f, 1));
             ImGui::TextWrapped("%s %s", it.k == V ? "  >" : "-", it.t);
             ImGui::PopStyleColor();
         }
-        ImGui::Spacing();
         ImGui::PopID();
     }
     ImGui::EndChild();
-    if (ImGui::Button("Tutup (ketik /lsfd untuk buka lagi)", ImVec2(-1, 26))) isOpen = false;
+    ImGui::PopID();
+    if (ImGui::Button("Tutup  (ketik /lsfd untuk buka lagi)", ImVec2(-1, 30))) isOpen = false;
     ImGui::End();
 }
 
 static LRESULT CALLBACK hkWndProc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
+    if (m == WM_MOUSEMOVE) { wmX = (short)LOWORD(lp); wmY = (short)HIWORD(lp); wmCount++; }
     if (isOpen) {
         bool isMouse = m >= WM_MOUSEFIRST && m <= WM_MOUSELAST;
         // kalau hook mouse aktif, data mouse datang dari DirectInput saja
@@ -592,7 +683,7 @@ static HRESULT WINAPI hkEndScene(IDirect3DDevice9* dev) {
         ImGui::CreateContext();
         ImGui::GetIO().IniFilename = NULL;
         ImGui::GetIO().ConfigWindowsMoveFromTitleBarOnly = true;
-        ImGui::StyleColorsDark();
+        SetupStyle();
         gameWnd = cp.hFocusWindow;
         ImGui_ImplWin32_Init(cp.hFocusWindow);
         ImGui_ImplDX9_Init(dev);
@@ -609,7 +700,13 @@ static HRESULT WINAPI hkEndScene(IDirect3DDevice9* dev) {
         ImGui_ImplWin32_NewFrame();
         FeedMouse(dev);
         ImGui::NewFrame();
-        if (banner) ImGui::GetForegroundDrawList()->AddText(ImVec2(20, ImGui::GetIO().DisplaySize.y / 2), IM_COL32(0, 255, 0, 255), "LSFD ASI v5 aktif - tekan INSERT atau ketik /lsfd");
+        if (banner) {                      // pojok kiri atas
+            const char* txt = "LSFD ASI v8 aktif - tekan INSERT atau ketik /lsfd";
+            ImVec2 ts = ImGui::CalcTextSize(txt);
+            ImDrawList* f = ImGui::GetForegroundDrawList();
+            f->AddRectFilled(ImVec2(6, 4), ImVec2(ts.x + 22, ts.y + 14), IM_COL32(150, 14, 18, 230), 6);
+            f->AddText(ImVec2(14, 9), IM_COL32_WHITE, txt);
+        }
         if (isOpen) DrawMenu();
         ImGui::EndFrame();
         ImGui::Render();
