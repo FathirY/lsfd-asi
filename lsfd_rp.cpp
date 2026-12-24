@@ -351,6 +351,64 @@ static const Item P7[] = {
   {R, "[LSFD] Found someone who needs help? Call 9-1-1. \"Serving with Courage, Integrity, and Pride\""},
   {R, "[LSFD] Menemukan seseorang yang butuh pertolongan? Call 9-1-1. \"Serving with Courage, Integrity, and Pride\""},
 };
+static const Item P8[] = {
+  {H, "1. Persiapan & Pembagian Tim"},
+  {N, "Bagi personel menjadi tim Line Maker dan Firefighter di bawah koordinasi Accident Command (AC). Siapkan turnout gear dan perimeter/roadblock jika lokasi dekat jalan."},
+  {R, "/me memakai turnout gear dan perlengkapan keselamatan."},
+  {R, "/me memasang perimeter untuk mengamankan area kebakaran."},
+  {N, "Unit suplai peralatan: Fast Response (Utility Car atau Yosemite). Peralatan: hoe, chainsaw, dan perlengkapan pendukung."},
+  {H, "2. Pemadaman dengan Hose"},
+  {N, "Tim Firefighter memadamkan api yang mulai menjalar menggunakan unit E-201/E-681. Untuk RP Android, gunakan Fire Extinguisher sebagai pengganti fitur hose."},
+  {R, "/me mengambil gulungan selang dan menguraikannya di tanah."},
+  {R, "/me memasangkan salah satu ujung selang pada mesin pompa air dan ujung lainnya pada Nozzle."},
+  {R, "/me menyalakan mesin pompa air hingga air menyemprot."},
+  {R, "/me mengatur tekanan air ke low, medium, atau high sesuai besarnya api."},
+  {R, "/me mengarahkan Nozzle ke titik api."},
+  {R, "/me mengambil Fire Extinguisher dari unit dan mengarahkannya ke titik api."},
+  {H, "3. Line Maker - Membuat Garis Pembatas"},
+  {R, "/me mengambil Hoe dari bagasi unit ENGINE."},
+  {R, "/me berjalan menuju area yang akan dibuat garis pembatas."},
+  {R, "/me mulai menggali tanah secara horizontal menggunakan Hoe untuk membuat firebreak."},
+  {H, "4. Pemadaman dari Udara (Helicopter)"},
+  {N, "Ambil air terlebih dahulu dari laut, sungai, atau kolam terdekat sebelum melakukan water drop."},
+  {R, "/me mengatur ketinggian unit untuk mengambil air."},
+  {R, "/me membuka katup Cloudburst Fire Bucket dan menyemprotkan air tepat ke area api."},
+  {H, "5. Pembersihan Area & Pencegahan"},
+  {R, "/me berjalan menuju unit ENGINE dan membuka bagasi untuk mengambil Chainsaw."},
+  {R, "/me menyalakan Chainsaw dan berjalan menuju pepohonan tua serta ranting kering."},
+  {R, "/me mulai memotong ranting kering dan pepohonan tua yang berisiko memicu kebakaran."},
+  {R, "/me mengumpulkan ranting dan potongan kayu ke tempat yang telah disediakan."},
+  {N, "Lakukan evaluasi area dan langkah pencegahan agar kebakaran hutan tidak terulang."},
+};
+static const Item P9[] = {
+  {H, "1. Persiapan & Koordinasi Tim"},
+  {N, "Bentuk tim Rescue dan Paramedic, masing-masing 2-3 personel, dipimpin 1 Incident Commander (IC). Hubungkan seluruh tim melalui /ar."},
+  {N, "Gunakan frekuensi 2068 (alternatif 206). Gunakan /ar, bukan /r. Unit: SW dan RA; tersedia di SMB dekat mercusuar atau FS68."},
+  {N, "Utamakan keselamatan personel dan kondisi korban."},
+  {H, "2. Tiba di Lokasi & Pemeriksaan Korban"},
+  {R, "/me mengarahkan unit SW menuju titik terakhir korban terlihat tenggelam."},
+  {R, "/me memastikan kondisi korban dari atas kapal."},
+  {R, "/do Apakah korban masih tersadar?"},
+  {H, "3. Evakuasi Korban Sadar (Ring Buoy)"},
+  {R, "/me mengambil Ring Buoy dan menarik gulungan talinya."},
+  {R, "/me melemparkan Ring Buoy ke arah korban."},
+  {N, "Instruksikan korban untuk memegang Ring Buoy dengan erat."},
+  {R, "/me menarik tali secara perlahan hingga korban mendekati kapal."},
+  {R, "/me mengangkat tubuh korban dari air dan membaringkannya di lantai kapal."},
+  {H, "4. Evakuasi Korban Tidak Sadar"},
+  {R, "/me mengambil Life Jacket dari laci deck, memakainya, lalu mengembangkannya."},
+  {R, "/me mengambil Ring Buoy dan membawa gulungan talinya."},
+  {R, "/me turun ke air secara perlahan lalu berenang menuju korban."},
+  {R, "/me mengalungkan Ring Buoy pada tubuh korban dan membawanya menuju kapal."},
+  {R, "/me meminta rekan satu tim mengangkat korban ke atas kapal."},
+  {H, "5. Penanganan Awal di Atas Kapal"},
+  {R, "/me mengambil Immersion Suit dari laci deck lalu memakaikannya pada tubuh korban."},
+  {R, "/me menggosok telapak tangan dan kaki korban secara perlahan untuk membantu menghangatkannya."},
+  {H, "6. Evakuasi ke Darat & Penanganan Medis"},
+  {R, "/me membawa korban menuju daratan tempat tim Paramedic menunggu."},
+  {R, "/me menyerahkan korban kepada tim Paramedic untuk pemeriksaan dan penanganan lanjutan."},
+  {N, "Lanjutkan pemeriksaan dan penanganan medis menggunakan prosedur CAB pada halaman Basic Life Support atau Advanced Life Support sesuai kondisi korban."},
+};
 static const Page PAGES[] = {
   {"1. Radio Procedure", P0, (int)(sizeof(P0)/sizeof(Item))},
   {"2. Basic Life Support (BLS)", P1, (int)(sizeof(P1)/sizeof(Item))},
@@ -359,7 +417,9 @@ static const Page PAGES[] = {
   {"5. Stretcher & Operator", P4, (int)(sizeof(P4)/sizeof(Item))},
   {"6. Fire Rescue Guide", P5, (int)(sizeof(P5)/sizeof(Item))},
   {"7. Fire Rescue MVA", P6, (int)(sizeof(P6)/sizeof(Item))},
-  {"8. Faction Advertisement", P7, (int)(sizeof(P7)/sizeof(Item))},
+  {"8. Forest Fire", P8, (int)(sizeof(P8)/sizeof(Item))},
+  {"9. Drowning Accident", P9, (int)(sizeof(P9)/sizeof(Item))},
+  {"10. Faction Advertisement", P7, (int)(sizeof(P7)/sizeof(Item))},
 };
 static const int NPAGES = sizeof(PAGES)/sizeof(Page);
 
@@ -730,7 +790,7 @@ static HRESULT WINAPI hkEndScene(IDirect3DDevice9* dev) {
         ImGui::GetIO().FontGlobalScale = isOpen ? fontPct / 100.0f : 1.0f;
         ImGui::NewFrame();
         if (banner) {                      // pojok kiri atas
-            const char* txt = "LSFD ASI v15 aktif - tekan Alt+F atau ketik /lsfd";
+            const char* txt = "LSFD ASI v16 aktif - tekan Alt+F atau ketik /lsfd";
             ImVec2 ts = ImGui::CalcTextSize(txt);
             ImDrawList* f = ImGui::GetForegroundDrawList();
             f->AddRectFilled(ImVec2(6, 4), ImVec2(ts.x + 22, ts.y + 14), IM_COL32(150, 14, 18, 230), 6);
