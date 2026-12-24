@@ -31,7 +31,9 @@
 | 5 | Stretcher & Operator |
 | 6 | Fire Rescue Guide |
 | 7 | Fire Rescue MVA |
-| 8 | Faction Advertisement |
+| 8 | Forest Fire |
+| 9 | Drowning Accident |
+| 10 | Faction Advertisement |
 
 ## 🔧 Cara pasang
 
